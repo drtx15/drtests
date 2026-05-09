@@ -201,7 +201,7 @@
                     <td>{{ item.correct_index }}</td>
                     <td class="row-actions">
                         <a class="btn btn-small" href="/admin?edit_question_id={{ item.id }}#questions">Edit</a>
-                        <form method="post" action="/admin/questions/{{ item.id }}/delete" onsubmit="return confirm('Delete this question?');">
+                        <form class="legacy-delete-form" method="post" action="/admin/questions/{{ item.id }}/delete">
                             <button class="btn btn-small btn-danger" type="submit">Delete</button>
                         </form>
                     </td>
@@ -212,4 +212,42 @@
         </tbody>
     </table>
 </section>
+<div class="legacy-modal-backdrop" id="legacy-delete-modal" hidden>
+    <article class="legacy-modal" role="dialog" aria-modal="true" aria-labelledby="legacy-delete-title">
+        <h3 id="legacy-delete-title">Delete question?</h3>
+        <p class="muted">This question will be removed from the test configuration.</p>
+        <div class="legacy-modal-actions">
+            <button class="btn btn-muted" type="button" data-legacy-cancel>Cancel</button>
+            <button class="btn btn-danger" type="button" data-legacy-confirm>Delete</button>
+        </div>
+    </article>
+</div>
+<script>
+(() => {
+    const modal = document.getElementById("legacy-delete-modal");
+    const confirmButton = modal?.querySelector("[data-legacy-confirm]");
+    const cancelButton = modal?.querySelector("[data-legacy-cancel]");
+    let pendingForm = null;
+
+    document.querySelectorAll(".legacy-delete-form").forEach((form) => {
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            pendingForm = form;
+            modal.hidden = false;
+        });
+    });
+
+    cancelButton?.addEventListener("click", () => {
+        pendingForm = null;
+        modal.hidden = true;
+    });
+
+    confirmButton?.addEventListener("click", () => {
+        const form = pendingForm;
+        pendingForm = null;
+        modal.hidden = true;
+        form?.submit();
+    });
+})();
+</script>
 {% endblock %}

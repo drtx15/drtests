@@ -9,7 +9,9 @@ This project is a desktop testing system built with Python and Tkinter.
   - Results table (test history)
   - Add topics
   - Add levels
-  - Add questions (4 options + correct answer)
+  - Add questions by section: true/false, multiple choice, one-answer, and open question
+  - Assign a score/point value to each question
+  - Configure random questions per attempt and shuffled answer variants
 - Candidate registration:
   - Enter name
   - Select topic
@@ -20,7 +22,12 @@ This project is a desktop testing system built with Python and Tkinter.
   - More than 5 violations auto-fails and ends the test
 - Session randomization:
   - Question order is shuffled every session
-  - Answer options are shuffled every session
+  - Admins can choose how many random questions appear per attempt
+  - Answer options/variants can be shuffled per attempt
+- Web test security:
+  - Tests launch only from the dashboard Start button
+  - Focus loss, hidden tabs, browser navigation, copy/paste, and blocked shortcut attempts are reported
+  - Admin-configured secure-mode violation limits disqualify the attempt
 
 ## Run the desktop SQLite app
 
@@ -122,6 +129,14 @@ To support shared credentials between website + desktop app, web-based admin pan
 - Admin-managed test settings:
   - `duration_seconds` (custom timer)
   - `passing_percent` (required success rate)
+  - `questions_per_attempt` (`0` means use every question, otherwise randomly select that many)
+  - `shuffle_options` (randomly places answer variants for each attempt)
+  - `max_cheat_violations` (secure-mode violations allowed before disqualification)
+- Admin-managed questions with per-question score values and four supported sections:
+  - `true_false`
+  - `multiple_choice`
+  - `one_answer`
+  - `open_question`
 - Successful test pass email notification (SMTP-based)
 - User profile endpoint with:
   - total tests done
@@ -170,14 +185,14 @@ uvicorn platform_api:app --host 0.0.0.0 --port 8000 --reload
    - `PATCH /admin/users/{user_id}/credits`
 5. Admin configures tests:
    - `POST /admin/test-configs`
-   - `POST /admin/questions`
+   - `POST /admin/questions` with `question_type`, `points`, options/correct indices, or accepted open answers
 
 ## New UI Applications
 
-This repository now includes both updated client UIs connected to the same backend API:
+This repository now treats the website as the primary client UI connected to the shared backend API:
 
 - `web_platform.py` -> website UI (user dashboard + admin tools)
-- `desktop_client.py` -> updated desktop app UI (shared login, credits, tests, profile stats, admin tools)
+- `desktop_client.py` -> legacy Tkinter client kept in the repo, no longer the main workflow
 
 ### Run website UI
 
@@ -187,7 +202,7 @@ uvicorn web_platform:app --host 0.0.0.0 --port 8080 --reload
 
 Open: `http://localhost:8080`
 
-### Run updated desktop UI
+### Legacy desktop UI
 
 ```powershell
 python desktop_client.py

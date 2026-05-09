@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from platform_api import Base, SessionLocal, User, UserRole, engine, hash_password
+from platform_api import SessionLocal, User, UserRole, hash_password, initialize_database
 
 
 DEFAULT_PASSWORD = "ChangeMe123!"
@@ -20,7 +20,7 @@ SEED_USERS = [
 
 
 def main() -> None:
-    Base.metadata.create_all(bind=engine)
+    initialize_database()
     db = SessionLocal()
     created: list[str] = []
     updated: list[str] = []

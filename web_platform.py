@@ -52,6 +52,9 @@ class ConfigUpdateIn(BaseModel):
     level_name: str
     duration_minutes: int = Field(ge=1)
     passing_percent: float = Field(gt=0, le=100)
+    questions_per_attempt: int = Field(default=0, ge=0, le=500)
+    shuffle_options: bool = True
+    max_cheat_violations: int = Field(default=3, ge=1, le=20)
     is_active: bool = True
 
 
@@ -60,20 +63,48 @@ class ConfigCreateIn(BaseModel):
     level_name: str
     duration_minutes: int = Field(ge=1)
     passing_percent: float = Field(gt=0, le=100)
+    questions_per_attempt: int = Field(default=0, ge=0, le=500)
+    shuffle_options: bool = True
+    max_cheat_violations: int = Field(default=3, ge=1, le=20)
     is_active: bool = True
 
 
 class QuestionCreateIn(BaseModel):
     test_config_id: int
+    section_id: int | None = None
     question_text: str = Field(min_length=5)
-    options: list[str] = Field(min_length=2, max_length=10)
-    correct_indices: list[int] = Field(min_length=1)
+    question_type: str = "one_answer"
+    options: list[str] = Field(default_factory=list, max_length=10)
+    correct_indices: list[int] = Field(default_factory=list)
+    accepted_answers: list[str] = Field(default_factory=list, max_length=10)
+    points: int = Field(default=1, ge=1, le=100)
 
 
 class QuestionUpdateIn(BaseModel):
+    section_id: int | None = None
     question_text: str = Field(min_length=5)
-    options: list[str] = Field(min_length=2, max_length=10)
-    correct_indices: list[int] = Field(min_length=1)
+    question_type: str = "one_answer"
+    options: list[str] = Field(default_factory=list, max_length=10)
+    correct_indices: list[int] = Field(default_factory=list)
+    accepted_answers: list[str] = Field(default_factory=list, max_length=10)
+    points: int = Field(default=1, ge=1, le=100)
+
+
+class SectionIn(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    questions_per_attempt: int = Field(default=0, ge=0, le=500)
+    shuffle_questions: bool = True
+    position: int | None = Field(default=None, ge=1, le=1000)
+
+
+class QuestionBatchUpdateIn(BaseModel):
+    question_ids: list[int] = Field(min_length=1, max_length=500)
+    section_id: int | None = None
+    points: int | None = Field(default=None, ge=1, le=100)
+
+
+class QuestionBatchDeleteIn(BaseModel):
+    question_ids: list[int] = Field(min_length=1, max_length=500)
 
 
 class TestBuilderIn(BaseModel):
@@ -84,6 +115,14 @@ class TestBuilderIn(BaseModel):
     question_text: str = Field(min_length=5)
     options: list[str] = Field(min_length=2, max_length=10)
     correct_index: int = Field(ge=0)
+
+
+class SubmitAttemptIn(BaseModel):
+    answers: dict[int, int | list[int] | str]
+
+
+class CheatViolationIn(BaseModel):
+    reason: str = Field(default="focus_lost", max_length=120)
 
 
 def get_token(request: Request) -> str | None:
@@ -169,6 +208,11 @@ def profile_page(request: Request):
     return render_vue_app(request)
 
 
+@app.get("/test", response_class=HTMLResponse)
+def test_page(request: Request):
+    return render_vue_app(request)
+
+
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(request: Request):
     return render_vue_app(request)
@@ -234,7 +278,7 @@ def webapi_dashboard(request: Request):
         "profile": profile,
         "social_dashboard": social,
         "comments_by_test": comments_by_test,
-        "web_test_enabled": False,
+        "web_test_enabled": True,
     }
 
 
@@ -263,6 +307,24 @@ def webapi_test_results(request: Request, test_config_id: int):
     return api_request(token, "GET", f"/social/tests/{test_config_id}/results")
 
 
+@app.post("/webapi/tests/start/{test_config_id}")
+def webapi_test_start(request: Request, test_config_id: int):
+    token = require_token(request)
+    return api_request(token, "POST", f"/tests/start/{test_config_id}")
+
+
+@app.post("/webapi/tests/submit/{attempt_id}")
+def webapi_test_submit(request: Request, attempt_id: int, payload: SubmitAttemptIn):
+    token = require_token(request)
+    return api_request(token, "POST", f"/tests/submit/{attempt_id}", json=payload.model_dump())
+
+
+@app.post("/webapi/tests/violation/{attempt_id}")
+def webapi_test_violation(request: Request, attempt_id: int, payload: CheatViolationIn):
+    token = require_token(request)
+    return api_request(token, "POST", f"/tests/violation/{attempt_id}", json=payload.model_dump())
+
+
 @app.post("/webapi/community/follow/{target_user_id}")
 def webapi_follow(request: Request, target_user_id: int):
     token = require_token(request)
@@ -280,11 +342,12 @@ def webapi_admin_overview(request: Request):
     token, _ = require_admin(request)
     users = api_request(token, "GET", "/admin/users")
     test_configs = api_request(token, "GET", "/admin/test-configs")
+    sections = api_request(token, "GET", "/admin/test-sections")
     try:
         questions = api_request(token, "GET", "/admin/questions")
     except HTTPException:
         questions = []
-    return {"users": users, "test_configs": test_configs, "questions": questions}
+    return {"users": users, "test_configs": test_configs, "sections": sections, "questions": questions}
 
 
 @app.get("/webapi/admin/users/{user_id}/stats")
@@ -334,6 +397,9 @@ def webapi_admin_create_config(request: Request, payload: ConfigCreateIn):
             "level_name": payload.level_name.strip(),
             "duration_seconds": payload.duration_minutes * 60,
             "passing_percent": payload.passing_percent,
+            "questions_per_attempt": payload.questions_per_attempt,
+            "shuffle_options": payload.shuffle_options,
+            "max_cheat_violations": payload.max_cheat_violations,
             "is_active": payload.is_active,
         },
     )
@@ -351,6 +417,9 @@ def webapi_admin_update_config(request: Request, test_config_id: int, payload: C
             "level_name": payload.level_name.strip(),
             "duration_seconds": payload.duration_minutes * 60,
             "passing_percent": payload.passing_percent,
+            "questions_per_attempt": payload.questions_per_attempt,
+            "shuffle_options": payload.shuffle_options,
+            "max_cheat_violations": payload.max_cheat_violations,
             "is_active": payload.is_active,
         },
     )
@@ -362,20 +431,63 @@ def webapi_admin_delete_config(request: Request, test_config_id: int):
     return api_request(token, "DELETE", f"/admin/test-configs/{test_config_id}")
 
 
+@app.post("/webapi/admin/test-configs/{test_config_id}/sections")
+def webapi_admin_create_section(request: Request, test_config_id: int, payload: SectionIn):
+    token, _ = require_admin(request)
+    return api_request(
+        token,
+        "POST",
+        f"/admin/test-configs/{test_config_id}/sections",
+        json={
+            "title": payload.title.strip(),
+            "questions_per_attempt": payload.questions_per_attempt,
+            "shuffle_questions": payload.shuffle_questions,
+            "position": payload.position,
+        },
+    )
+
+
+@app.patch("/webapi/admin/test-sections/{section_id}")
+def webapi_admin_update_section(request: Request, section_id: int, payload: SectionIn):
+    token, _ = require_admin(request)
+    return api_request(
+        token,
+        "PATCH",
+        f"/admin/test-sections/{section_id}",
+        json={
+            "title": payload.title.strip(),
+            "questions_per_attempt": payload.questions_per_attempt,
+            "shuffle_questions": payload.shuffle_questions,
+            "position": payload.position,
+        },
+    )
+
+
+@app.delete("/webapi/admin/test-sections/{section_id}")
+def webapi_admin_delete_section(request: Request, section_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "DELETE", f"/admin/test-sections/{section_id}")
+
+
 @app.post("/webapi/admin/questions")
 def webapi_admin_create_question(request: Request, payload: QuestionCreateIn):
     token, _ = require_admin(request)
     clean_options = [item.strip() for item in payload.options]
     clean_correct_indices = sorted({int(item) for item in payload.correct_indices})
+    clean_accepted_answers = [item.strip() for item in payload.accepted_answers if item.strip()]
     return api_request(
         token,
         "POST",
         "/admin/questions",
         json={
             "test_config_id": payload.test_config_id,
+            "section_id": payload.section_id,
             "question_text": payload.question_text.strip(),
+            "question_type": payload.question_type,
+            "points": payload.points,
             "options": clean_options,
             "correct_indices": clean_correct_indices,
+            "accepted_answers": clean_accepted_answers,
         },
     )
 
@@ -385,14 +497,19 @@ def webapi_admin_update_question(request: Request, question_id: int, payload: Qu
     token, _ = require_admin(request)
     clean_options = [item.strip() for item in payload.options]
     clean_correct_indices = sorted({int(item) for item in payload.correct_indices})
+    clean_accepted_answers = [item.strip() for item in payload.accepted_answers if item.strip()]
     return api_request(
         token,
         "PATCH",
         f"/admin/questions/{question_id}",
         json={
+            "section_id": payload.section_id,
             "question_text": payload.question_text.strip(),
+            "question_type": payload.question_type,
+            "points": payload.points,
             "options": clean_options,
             "correct_indices": clean_correct_indices,
+            "accepted_answers": clean_accepted_answers,
         },
     )
 
@@ -401,6 +518,18 @@ def webapi_admin_update_question(request: Request, question_id: int, payload: Qu
 def webapi_admin_delete_question(request: Request, question_id: int):
     token, _ = require_admin(request)
     return api_request(token, "DELETE", f"/admin/questions/{question_id}")
+
+
+@app.patch("/webapi/admin/questions/batch")
+def webapi_admin_batch_update_questions(request: Request, payload: QuestionBatchUpdateIn):
+    token, _ = require_admin(request)
+    return api_request(token, "PATCH", "/admin/questions/batch", json=payload.model_dump())
+
+
+@app.post("/webapi/admin/questions/batch-delete")
+def webapi_admin_batch_delete_questions(request: Request, payload: QuestionBatchDeleteIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", "/admin/questions/batch-delete", json=payload.model_dump())
 
 
 @app.post("/webapi/admin/test-builder")
@@ -416,6 +545,9 @@ def webapi_admin_test_builder(request: Request, payload: TestBuilderIn):
             "level_name": payload.level_name.strip(),
             "duration_seconds": payload.duration_minutes * 60,
             "passing_percent": payload.passing_percent,
+            "questions_per_attempt": 0,
+            "shuffle_options": True,
+            "max_cheat_violations": 3,
             "is_active": True,
         },
     )
@@ -439,8 +571,11 @@ def webapi_admin_test_builder(request: Request, payload: TestBuilderIn):
         json={
             "test_config_id": int(match["id"]),
             "question_text": payload.question_text.strip(),
+            "question_type": "one_answer",
+            "points": 1,
             "options": clean_options,
             "correct_indices": [payload.correct_index],
+            "accepted_answers": [],
         },
     )
     return {"ok": True, "config": match, "question": question}

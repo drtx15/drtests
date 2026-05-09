@@ -14,7 +14,7 @@ from env_loader import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, delete, func, or_, select
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, delete, func, inspect, or_, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 
@@ -58,6 +58,7 @@ DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL", "sqlite:///./pla
 JWT_SECRET = os.getenv("JWT_SECRET", "change-this-secret-in-production")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
+MAX_CHEAT_VIOLATIONS = int(os.getenv("MAX_CHEAT_VIOLATIONS", "3"))
 
 SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
@@ -86,6 +87,13 @@ class AttemptStatus(str, Enum):
     FAILED = "failed"
 
 
+class QuestionType(str, Enum):
+    TRUE_FALSE = "true_false"
+    MULTIPLE_CHOICE = "multiple_choice"
+    ONE_ANSWER = "one_answer"
+    OPEN_QUESTION = "open_question"
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -110,10 +118,33 @@ class TestConfig(Base):
     level_name: Mapped[str] = mapped_column(String(120), index=True)
     duration_seconds: Mapped[int] = mapped_column(Integer, default=900)
     passing_percent: Mapped[float] = mapped_column(Float, default=60.0)
+    questions_per_attempt: Mapped[int] = mapped_column(Integer, default=0)
+    shuffle_options: Mapped[bool] = mapped_column(Boolean, default=True)
+    max_cheat_violations: Mapped[int] = mapped_column(Integer, default=MAX_CHEAT_VIOLATIONS)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
+    sections: Mapped[list["TestSection"]] = relationship(
+        back_populates="test_config",
+        cascade="all,delete",
+        order_by="TestSection.position",
+    )
     questions: Mapped[list["Question"]] = relationship(back_populates="test_config", cascade="all,delete")
     attempts: Mapped[list["Attempt"]] = relationship(back_populates="test_config")
+
+
+class TestSection(Base):
+    __tablename__ = "test_sections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    position: Mapped[int] = mapped_column(Integer, default=1)
+    questions_per_attempt: Mapped[int] = mapped_column(Integer, default=0)
+    shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    test_config: Mapped[TestConfig] = relationship(back_populates="sections")
+    questions: Mapped[list["Question"]] = relationship(back_populates="section")
 
 
 class Question(Base):
@@ -121,11 +152,15 @@ class Question(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"))
+    section_id: Mapped[int | None] = mapped_column(ForeignKey("test_sections.id"), nullable=True, index=True)
     question_text: Mapped[str] = mapped_column(Text)
     options_json: Mapped[str] = mapped_column(Text)
     correct_index: Mapped[int] = mapped_column(Integer)
+    question_type: Mapped[str] = mapped_column(String(30), default=QuestionType.ONE_ANSWER.value)
+    points: Mapped[int] = mapped_column(Integer, default=1)
 
     test_config: Mapped[TestConfig] = relationship(back_populates="questions")
+    section: Mapped[TestSection | None] = relationship(back_populates="questions")
 
 
 class Attempt(Base):
@@ -139,6 +174,10 @@ class Attempt(Base):
     ended_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     score: Mapped[int] = mapped_column(Integer, default=0)
     total_questions: Mapped[int] = mapped_column(Integer, default=0)
+    max_score: Mapped[int] = mapped_column(Integer, default=0)
+    question_variants_json: Mapped[str] = mapped_column(Text, default="{}")
+    cheat_violations: Mapped[int] = mapped_column(Integer, default=0)
+    disqualified: Mapped[bool] = mapped_column(Boolean, default=False)
     passed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     user: Mapped[User] = relationship(back_populates="attempts")
@@ -192,13 +231,28 @@ def create_access_token(user: User) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def parse_question_payload(options_json: str, fallback_correct_index: int | None = None) -> tuple[list[str], list[int]]:
+def parse_question_type(value: str | None) -> QuestionType:
+    try:
+        return QuestionType(value or QuestionType.ONE_ANSWER.value)
+    except ValueError:
+        return QuestionType.ONE_ANSWER
+
+
+def normalize_answer_text(value: str) -> str:
+    return " ".join(str(value).strip().lower().split())
+
+
+def parse_question_details(
+    options_json: str,
+    fallback_correct_index: int | None = None,
+) -> tuple[list[str], list[int], list[str]]:
     try:
         value = json.loads(options_json)
     except json.JSONDecodeError as error:
         raise HTTPException(status_code=500, detail="Invalid options data in database.") from error
     options: list[str]
     correct_indices: list[int]
+    accepted_answers: list[str] = []
     if isinstance(value, list):
         options = [str(item) for item in value]
         fallback = 0 if fallback_correct_index is None else int(fallback_correct_index)
@@ -206,11 +260,15 @@ def parse_question_payload(options_json: str, fallback_correct_index: int | None
     elif isinstance(value, dict):
         raw_options = value.get("options")
         raw_correct_indices = value.get("correct_indices", [])
+        raw_accepted_answers = value.get("accepted_answers", [])
         if not isinstance(raw_options, list):
             raise HTTPException(status_code=500, detail="Invalid options format in database.")
         if not isinstance(raw_correct_indices, list):
             raise HTTPException(status_code=500, detail="Invalid correct answer format in database.")
+        if not isinstance(raw_accepted_answers, list):
+            raise HTTPException(status_code=500, detail="Invalid accepted answer format in database.")
         options = [str(item) for item in raw_options]
+        accepted_answers = [str(item).strip() for item in raw_accepted_answers if str(item).strip()]
         correct_indices = []
         for item in raw_correct_indices:
             try:
@@ -226,22 +284,126 @@ def parse_question_payload(options_json: str, fallback_correct_index: int | None
     else:
         raise HTTPException(status_code=500, detail="Invalid options format in database.")
 
-    if not options:
-        raise HTTPException(status_code=500, detail="Question options are empty in database.")
+    if not options and not accepted_answers:
+        raise HTTPException(status_code=500, detail="Question answer data is empty in database.")
     valid_indices = [index for index in correct_indices if index < len(options)]
-    if not valid_indices:
+    if options and not valid_indices:
         valid_indices = [0]
-    return options, valid_indices
+    return options, valid_indices, accepted_answers
 
 
-def build_question_payload(options: list[str], correct_indices: list[int]) -> str:
+def parse_question_payload(options_json: str, fallback_correct_index: int | None = None) -> tuple[list[str], list[int]]:
+    options, correct_indices, _ = parse_question_details(options_json, fallback_correct_index)
+    return options, correct_indices
+
+
+def build_question_payload(
+    options: list[str],
+    correct_indices: list[int],
+    accepted_answers: list[str] | None = None,
+) -> str:
     unique_indices = sorted(set(int(item) for item in correct_indices if int(item) >= 0))
-    return json.dumps({"options": options, "correct_indices": unique_indices})
+    clean_accepted = [str(item).strip() for item in accepted_answers or [] if str(item).strip()]
+    return json.dumps({"options": options, "correct_indices": unique_indices, "accepted_answers": clean_accepted})
 
 
 def parse_options(options_json: str, fallback_correct_index: int | None = None) -> list[str]:
     options, _ = parse_question_payload(options_json, fallback_correct_index)
     return options
+
+
+def parse_attempt_variants(value: str | None) -> list[dict]:
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except json.JSONDecodeError:
+        return []
+    questions = data.get("questions") if isinstance(data, dict) else []
+    return questions if isinstance(questions, list) else []
+
+
+def validate_question_definition(
+    question_type: QuestionType,
+    options: list[str],
+    correct_indices: list[int],
+    accepted_answers: list[str],
+) -> tuple[list[str], list[int], list[str]]:
+    if question_type == QuestionType.TRUE_FALSE:
+        clean_indices = sorted({int(item) for item in correct_indices if int(item) in {0, 1}})
+        if len(clean_indices) != 1:
+            raise HTTPException(status_code=400, detail="True/false questions require exactly one correct answer.")
+        return ["True", "False"], clean_indices, []
+
+    if question_type == QuestionType.OPEN_QUESTION:
+        clean_answers = []
+        seen_answers = set()
+        for answer in accepted_answers:
+            answer_text = str(answer).strip()
+            answer_key = normalize_answer_text(answer_text)
+            if answer_text and answer_key not in seen_answers:
+                clean_answers.append(answer_text)
+                seen_answers.add(answer_key)
+        if not clean_answers:
+            raise HTTPException(status_code=400, detail="Open questions require at least one accepted answer.")
+        return [], [], clean_answers
+
+    cleaned_options = [item.strip() for item in options]
+    if len(cleaned_options) < 2:
+        raise HTTPException(status_code=400, detail="At least 2 options are required.")
+    if any(not item for item in cleaned_options):
+        raise HTTPException(status_code=400, detail="All options are required.")
+    if len(set(item.lower() for item in cleaned_options)) != len(cleaned_options):
+        raise HTTPException(status_code=400, detail="Question options must be unique.")
+
+    clean_correct_indices = sorted({int(item) for item in correct_indices if int(item) >= 0})
+    if any(item >= len(cleaned_options) for item in clean_correct_indices):
+        raise HTTPException(status_code=400, detail="Correct answer index is out of bounds.")
+    if question_type == QuestionType.ONE_ANSWER and len(clean_correct_indices) != 1:
+        raise HTTPException(status_code=400, detail="One-answer questions require exactly one correct answer.")
+    if question_type == QuestionType.MULTIPLE_CHOICE and len(clean_correct_indices) < 2:
+        raise HTTPException(status_code=400, detail="Multiple-choice questions require at least two correct answers.")
+    return cleaned_options, clean_correct_indices, []
+
+
+def question_max_score(attempt: "Attempt") -> int:
+    return max(int(attempt.max_score or 0), int(attempt.total_questions or 0), 1)
+
+
+def configured_attempt_question_count(config: "TestConfig") -> int:
+    question_count = len(config.questions)
+    requested = int(config.questions_per_attempt or 0)
+    if requested <= 0:
+        return question_count
+    return min(requested, question_count)
+
+
+def ordered_sections(config: "TestConfig") -> list["TestSection"]:
+    return sorted(config.sections, key=lambda item: (int(item.position or 0), int(item.id or 0)))
+
+
+def select_questions_for_attempt(config: "TestConfig", randomizer: secrets.SystemRandom) -> list["Question"]:
+    sections = ordered_sections(config)
+    selected_questions: list[Question] = []
+    if sections:
+        for section in sections:
+            section_questions = [question for question in config.questions if question.section_id == section.id]
+            section_questions.sort(key=lambda question: question.id)
+            if section.shuffle_questions:
+                randomizer.shuffle(section_questions)
+            requested = int(section.questions_per_attempt or 0)
+            if requested > 0:
+                section_questions = section_questions[: min(requested, len(section_questions))]
+            selected_questions.extend(section_questions)
+    else:
+        selected_questions = list(config.questions)
+        randomizer.shuffle(selected_questions)
+
+    requested_total = int(config.questions_per_attempt or 0)
+    if requested_total > 0 and len(selected_questions) > requested_total:
+        randomizer.shuffle(selected_questions)
+        selected_questions = selected_questions[:requested_total]
+    return selected_questions
 
 
 def send_pass_notification_email(to_email: str, username: str, topic_name: str, level_name: str, score_text: str):
@@ -308,6 +470,9 @@ class TestConfigCreateIn(BaseModel):
     level_name: str = Field(min_length=1, max_length=120)
     duration_seconds: int = Field(ge=30, le=14_400)
     passing_percent: float = Field(ge=1, le=100)
+    questions_per_attempt: int = Field(default=0, ge=0, le=500)
+    shuffle_options: bool = True
+    max_cheat_violations: int = Field(default=MAX_CHEAT_VIOLATIONS, ge=1, le=20)
     is_active: bool = True
 
 
@@ -317,20 +482,32 @@ class TestConfigOut(BaseModel):
     level_name: str
     duration_seconds: int
     passing_percent: float
+    questions_per_attempt: int
+    shuffle_options: bool
+    max_cheat_violations: int
     is_active: bool
     question_count: int
+    section_count: int = 0
 
 
 class QuestionCreateIn(BaseModel):
     test_config_id: int
+    section_id: int | None = None
     question_text: str = Field(min_length=5)
-    options: list[str] = Field(min_length=2, max_length=10)
-    correct_indices: list[int] = Field(min_length=1)
+    question_type: QuestionType = QuestionType.ONE_ANSWER
+    options: list[str] = Field(default_factory=list, max_length=10)
+    correct_indices: list[int] = Field(default_factory=list)
+    accepted_answers: list[str] = Field(default_factory=list, max_length=10)
+    points: int = Field(default=1, ge=1, le=100)
 
 
 class QuestionPublicOut(BaseModel):
     id: int
+    section_id: int | None = None
+    section_title: str | None = None
     question_text: str
+    question_type: QuestionType
+    points: int
     options: list[str]
 
 
@@ -338,6 +515,31 @@ class QuestionAdminOut(QuestionPublicOut):
     test_config_id: int
     correct_index: int
     correct_indices: list[int]
+    accepted_answers: list[str]
+
+
+class TestSectionCreateIn(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    questions_per_attempt: int = Field(default=0, ge=0, le=500)
+    shuffle_questions: bool = True
+    position: int | None = Field(default=None, ge=1, le=1000)
+
+
+class TestSectionUpdateIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    questions_per_attempt: int | None = Field(default=None, ge=0, le=500)
+    shuffle_questions: bool | None = None
+    position: int | None = Field(default=None, ge=1, le=1000)
+
+
+class TestSectionOut(BaseModel):
+    id: int
+    test_config_id: int
+    title: str
+    position: int
+    questions_per_attempt: int
+    shuffle_questions: bool
+    question_count: int
 
 
 class TestStartOut(BaseModel):
@@ -345,11 +547,12 @@ class TestStartOut(BaseModel):
     duration_seconds: int
     passing_percent: float
     remaining_credits: int
+    max_cheat_violations: int
     questions: list[QuestionPublicOut]
 
 
 class SubmitAttemptIn(BaseModel):
-    answers: dict[int, int | list[int]]
+    answers: dict[int, int | list[int] | str]
 
 
 class SubmitAttemptOut(BaseModel):
@@ -357,8 +560,22 @@ class SubmitAttemptOut(BaseModel):
     passed: bool
     score: int
     total_questions: int
+    max_score: int
     success_percent: float
     remaining_credits: int
+    disqualified: bool = False
+
+
+class CheatViolationIn(BaseModel):
+    reason: str = Field(default="focus_lost", max_length=120)
+
+
+class CheatViolationOut(BaseModel):
+    attempt_id: int
+    violations: int
+    max_violations: int
+    failed: bool
+    result: SubmitAttemptOut | None = None
 
 
 class ProfileStatsOut(BaseModel):
@@ -374,7 +591,11 @@ class AttemptAdminOut(BaseModel):
     status: str
     score: int
     total_questions: int
+    max_score: int
+    success_percent: float
+    cheat_violations: int
     passed: bool
+    disqualified: bool
     started_at: dt.datetime
     ended_at: dt.datetime | None
     topic_name: str
@@ -404,13 +625,30 @@ class TestConfigUpdateIn(BaseModel):
     level_name: str | None = Field(default=None, min_length=1, max_length=120)
     duration_seconds: int | None = Field(default=None, ge=30, le=14_400)
     passing_percent: float | None = Field(default=None, ge=1, le=100)
+    questions_per_attempt: int | None = Field(default=None, ge=0, le=500)
+    shuffle_options: bool | None = None
+    max_cheat_violations: int | None = Field(default=None, ge=1, le=20)
     is_active: bool | None = None
 
 
 class QuestionUpdateIn(BaseModel):
+    section_id: int | None = None
     question_text: str | None = Field(default=None, min_length=5)
-    options: list[str] | None = Field(default=None, min_length=2, max_length=10)
+    question_type: QuestionType | None = None
+    options: list[str] | None = Field(default=None, max_length=10)
     correct_indices: list[int] | None = None
+    accepted_answers: list[str] | None = Field(default=None, max_length=10)
+    points: int | None = Field(default=None, ge=1, le=100)
+
+
+class QuestionBatchUpdateIn(BaseModel):
+    question_ids: list[int] = Field(min_length=1, max_length=500)
+    section_id: int | None = None
+    points: int | None = Field(default=None, ge=1, le=100)
+
+
+class QuestionBatchDeleteIn(BaseModel):
+    question_ids: list[int] = Field(min_length=1, max_length=500)
 
 
 class SocialCommentCreateIn(BaseModel):
@@ -442,7 +680,9 @@ class SocialResultOut(BaseModel):
     level_name: str
     score: int
     total_questions: int
+    max_score: int
     passed: bool
+    disqualified: bool
     success_percent: float
     ended_at: dt.datetime | None
 
@@ -469,15 +709,49 @@ def serialize_user(user: User) -> UserOut:
     )
 
 
+def serialize_test_config(config: TestConfig) -> TestConfigOut:
+    return TestConfigOut(
+        id=config.id,
+        topic_name=config.topic_name,
+        level_name=config.level_name,
+        duration_seconds=config.duration_seconds,
+        passing_percent=config.passing_percent,
+        questions_per_attempt=int(config.questions_per_attempt or 0),
+        shuffle_options=bool(config.shuffle_options),
+        max_cheat_violations=max(int(config.max_cheat_violations or MAX_CHEAT_VIOLATIONS), 1),
+        is_active=config.is_active,
+        question_count=len(config.questions),
+        section_count=len(config.sections),
+    )
+
+
+def serialize_test_section(section: TestSection) -> TestSectionOut:
+    return TestSectionOut(
+        id=section.id,
+        test_config_id=section.test_config_id,
+        title=section.title,
+        position=max(int(section.position or 1), 1),
+        questions_per_attempt=max(int(section.questions_per_attempt or 0), 0),
+        shuffle_questions=bool(section.shuffle_questions),
+        question_count=len(section.questions),
+    )
+
+
 def serialize_question_admin(question: Question) -> QuestionAdminOut:
-    options, correct_indices = parse_question_payload(question.options_json, question.correct_index)
+    options, correct_indices, accepted_answers = parse_question_details(question.options_json, question.correct_index)
+    question_type = parse_question_type(question.question_type)
     return QuestionAdminOut(
         id=question.id,
+        section_id=question.section_id,
+        section_title=question.section.title if question.section else None,
         test_config_id=question.test_config_id,
         question_text=question.question_text,
+        question_type=question_type,
+        points=max(int(question.points or 1), 1),
         options=options,
         correct_index=question.correct_index,
         correct_indices=correct_indices,
+        accepted_answers=accepted_answers,
     )
 
 
@@ -506,13 +780,19 @@ def build_user_admin_stats(db: Session, user: User) -> UserAdminStatsOut:
     attempt_rows = []
     for item in attempts:
         config = config_map.get(item.test_config_id)
+        max_score = question_max_score(item)
+        success_percent = (item.score / max_score * 100) if max_score else 0.0
         attempt_rows.append(
             AttemptAdminOut(
                 id=item.id,
                 status=item.status,
                 score=item.score,
                 total_questions=item.total_questions,
+                max_score=max_score,
+                success_percent=round(success_percent, 2),
+                cheat_violations=int(item.cheat_violations or 0),
                 passed=item.passed,
+                disqualified=bool(item.disqualified),
                 started_at=item.started_at,
                 ended_at=item.ended_at,
                 topic_name=config.topic_name if config else "Unknown",
@@ -547,18 +827,7 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
         .where(TestConfig.is_active.is_(True))
         .order_by(TestConfig.topic_name.asc(), TestConfig.level_name.asc())
     ).all()
-    tests_out = [
-        TestConfigOut(
-            id=item.id,
-            topic_name=item.topic_name,
-            level_name=item.level_name,
-            duration_seconds=item.duration_seconds,
-            passing_percent=item.passing_percent,
-            is_active=item.is_active,
-            question_count=len(item.questions),
-        )
-        for item in tests
-    ]
+    tests_out = [serialize_test_config(item) for item in tests]
 
     following_ids = db.scalars(
         select(UserFollow.following_id).where(UserFollow.follower_id == current_user.id)
@@ -590,7 +859,7 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
         config = config_map.get(attempt.test_config_id)
         if user is None or config is None:
             continue
-        total = max(attempt.total_questions, 1)
+        total = question_max_score(attempt)
         success_percent = (attempt.score / total) * 100
         recent_results.append(
             SocialResultOut(
@@ -601,7 +870,9 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
                 level_name=config.level_name,
                 score=attempt.score,
                 total_questions=attempt.total_questions,
+                max_score=total,
                 passed=attempt.passed,
+                disqualified=bool(attempt.disqualified),
                 success_percent=round(success_percent, 2),
                 ended_at=attempt.ended_at,
             )
@@ -716,9 +987,81 @@ app = FastAPI(
 )
 
 
+def ensure_schema_columns() -> None:
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+    if "test_configs" not in table_names or "questions" not in table_names or "attempts" not in table_names:
+        return
+
+    config_columns = {column["name"] for column in inspector.get_columns("test_configs")}
+    question_columns = {column["name"] for column in inspector.get_columns("questions")}
+    attempt_columns = {column["name"] for column in inspector.get_columns("attempts")}
+    with engine.begin() as connection:
+        if "questions_per_attempt" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN questions_per_attempt INTEGER NOT NULL DEFAULT 0"))
+        if "shuffle_options" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN shuffle_options BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "max_cheat_violations" not in config_columns:
+            connection.execute(
+                text(
+                    f"ALTER TABLE test_configs ADD COLUMN max_cheat_violations INTEGER NOT NULL DEFAULT {MAX_CHEAT_VIOLATIONS}"
+                )
+            )
+        if "question_type" not in question_columns:
+            connection.execute(
+                text("ALTER TABLE questions ADD COLUMN question_type VARCHAR(30) NOT NULL DEFAULT 'one_answer'")
+            )
+        if "points" not in question_columns:
+            connection.execute(text("ALTER TABLE questions ADD COLUMN points INTEGER NOT NULL DEFAULT 1"))
+        if "section_id" not in question_columns:
+            connection.execute(text("ALTER TABLE questions ADD COLUMN section_id INTEGER"))
+        if "max_score" not in attempt_columns:
+            connection.execute(text("ALTER TABLE attempts ADD COLUMN max_score INTEGER NOT NULL DEFAULT 0"))
+            connection.execute(text("UPDATE attempts SET max_score = total_questions WHERE max_score = 0"))
+        if "question_variants_json" not in attempt_columns:
+            connection.execute(text("ALTER TABLE attempts ADD COLUMN question_variants_json TEXT NOT NULL DEFAULT '{}'"))
+        if "cheat_violations" not in attempt_columns:
+            connection.execute(text("ALTER TABLE attempts ADD COLUMN cheat_violations INTEGER NOT NULL DEFAULT 0"))
+        if "disqualified" not in attempt_columns:
+            connection.execute(text("ALTER TABLE attempts ADD COLUMN disqualified BOOLEAN NOT NULL DEFAULT FALSE"))
+
+
+def ensure_default_test_sections() -> None:
+    with SessionLocal() as db:
+        configs = db.scalars(select(TestConfig).order_by(TestConfig.id.asc())).all()
+        changed = False
+        for config in configs:
+            sections = ordered_sections(config)
+            if not sections:
+                section = TestSection(
+                    test_config_id=config.id,
+                    title="Main Section",
+                    position=1,
+                    questions_per_attempt=int(config.questions_per_attempt or 0),
+                    shuffle_questions=True,
+                )
+                db.add(section)
+                db.flush()
+                sections = [section]
+                changed = True
+            fallback_section = sections[0]
+            for question in config.questions:
+                if question.section_id is None:
+                    question.section_id = fallback_section.id
+                    changed = True
+        if changed:
+            db.commit()
+
+
+def initialize_database() -> None:
+    Base.metadata.create_all(bind=engine)
+    ensure_schema_columns()
+    ensure_default_test_sections()
+
+
 @app.on_event("startup")
 def on_startup():
-    Base.metadata.create_all(bind=engine)
+    initialize_database()
 
 
 @app.get("/health")
@@ -941,39 +1284,48 @@ def admin_upsert_test_config(
     if existing:
         existing.duration_seconds = payload.duration_seconds
         existing.passing_percent = payload.passing_percent
+        existing.questions_per_attempt = payload.questions_per_attempt
+        existing.shuffle_options = payload.shuffle_options
+        existing.max_cheat_violations = payload.max_cheat_violations
         existing.is_active = payload.is_active
+        if not existing.sections:
+            db.add(
+                TestSection(
+                    test_config_id=existing.id,
+                    title="Main Section",
+                    position=1,
+                    questions_per_attempt=payload.questions_per_attempt,
+                    shuffle_questions=True,
+                )
+            )
         db.commit()
         db.refresh(existing)
-        question_count = len(existing.questions)
-        return TestConfigOut(
-            id=existing.id,
-            topic_name=existing.topic_name,
-            level_name=existing.level_name,
-            duration_seconds=existing.duration_seconds,
-            passing_percent=existing.passing_percent,
-            is_active=existing.is_active,
-            question_count=question_count,
-        )
+        return serialize_test_config(existing)
 
     config = TestConfig(
         topic_name=payload.topic_name.strip(),
         level_name=payload.level_name.strip(),
         duration_seconds=payload.duration_seconds,
         passing_percent=payload.passing_percent,
+        questions_per_attempt=payload.questions_per_attempt,
+        shuffle_options=payload.shuffle_options,
+        max_cheat_violations=payload.max_cheat_violations,
         is_active=payload.is_active,
     )
     db.add(config)
+    db.flush()
+    db.add(
+        TestSection(
+            test_config_id=config.id,
+            title="Main Section",
+            position=1,
+            questions_per_attempt=payload.questions_per_attempt,
+            shuffle_questions=True,
+        )
+    )
     db.commit()
     db.refresh(config)
-    return TestConfigOut(
-        id=config.id,
-        topic_name=config.topic_name,
-        level_name=config.level_name,
-        duration_seconds=config.duration_seconds,
-        passing_percent=config.passing_percent,
-        is_active=config.is_active,
-        question_count=0,
-    )
+    return serialize_test_config(config)
 
 
 @app.get("/admin/test-configs", response_model=list[TestConfigOut])
@@ -982,20 +1334,7 @@ def admin_list_test_configs(
     db: Annotated[Session, Depends(get_db)],
 ):
     configs = db.scalars(select(TestConfig).order_by(TestConfig.topic_name, TestConfig.level_name)).all()
-    result = []
-    for config in configs:
-        result.append(
-            TestConfigOut(
-                id=config.id,
-                topic_name=config.topic_name,
-                level_name=config.level_name,
-                duration_seconds=config.duration_seconds,
-                passing_percent=config.passing_percent,
-                is_active=config.is_active,
-                question_count=len(config.questions),
-            )
-        )
-    return result
+    return [serialize_test_config(config) for config in configs]
 
 
 @app.patch("/admin/test-configs/{test_config_id}", response_model=TestConfigOut)
@@ -1017,20 +1356,18 @@ def admin_update_test_config(
         config.duration_seconds = payload.duration_seconds
     if payload.passing_percent is not None:
         config.passing_percent = payload.passing_percent
+    if payload.questions_per_attempt is not None:
+        config.questions_per_attempt = payload.questions_per_attempt
+    if payload.shuffle_options is not None:
+        config.shuffle_options = payload.shuffle_options
+    if payload.max_cheat_violations is not None:
+        config.max_cheat_violations = payload.max_cheat_violations
     if payload.is_active is not None:
         config.is_active = payload.is_active
 
     db.commit()
     db.refresh(config)
-    return TestConfigOut(
-        id=config.id,
-        topic_name=config.topic_name,
-        level_name=config.level_name,
-        duration_seconds=config.duration_seconds,
-        passing_percent=config.passing_percent,
-        is_active=config.is_active,
-        question_count=len(config.questions),
-    )
+    return serialize_test_config(config)
 
 
 @app.delete("/admin/test-configs/{test_config_id}")
@@ -1056,6 +1393,90 @@ def admin_delete_test_config(
     return {"deleted": True}
 
 
+@app.get("/admin/test-sections", response_model=list[TestSectionOut])
+def admin_list_test_sections(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+    test_config_id: int | None = Query(default=None),
+):
+    query = select(TestSection).order_by(TestSection.test_config_id.asc(), TestSection.position.asc(), TestSection.id.asc())
+    if test_config_id is not None:
+        query = query.where(TestSection.test_config_id == test_config_id)
+    sections = db.scalars(query).all()
+    return [serialize_test_section(section) for section in sections]
+
+
+@app.post("/admin/test-configs/{test_config_id}/sections", response_model=TestSectionOut)
+def admin_create_test_section(
+    test_config_id: int,
+    payload: TestSectionCreateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    config = db.get(TestConfig, test_config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Test config not found.")
+    next_position = (db.scalar(select(func.max(TestSection.position)).where(TestSection.test_config_id == test_config_id)) or 0) + 1
+    section = TestSection(
+        test_config_id=test_config_id,
+        title=payload.title.strip(),
+        position=payload.position or next_position,
+        questions_per_attempt=payload.questions_per_attempt,
+        shuffle_questions=payload.shuffle_questions,
+    )
+    db.add(section)
+    db.commit()
+    db.refresh(section)
+    return serialize_test_section(section)
+
+
+@app.patch("/admin/test-sections/{section_id}", response_model=TestSectionOut)
+def admin_update_test_section(
+    section_id: int,
+    payload: TestSectionUpdateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    section = db.get(TestSection, section_id)
+    if section is None:
+        raise HTTPException(status_code=404, detail="Section not found.")
+    if payload.title is not None:
+        section.title = payload.title.strip()
+    if payload.position is not None:
+        section.position = payload.position
+    if payload.questions_per_attempt is not None:
+        section.questions_per_attempt = payload.questions_per_attempt
+    if payload.shuffle_questions is not None:
+        section.shuffle_questions = payload.shuffle_questions
+    db.commit()
+    db.refresh(section)
+    return serialize_test_section(section)
+
+
+@app.delete("/admin/test-sections/{section_id}")
+def admin_delete_test_section(
+    section_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    section = db.get(TestSection, section_id)
+    if section is None:
+        raise HTTPException(status_code=404, detail="Section not found.")
+    sibling = db.scalar(
+        select(TestSection)
+        .where(TestSection.test_config_id == section.test_config_id, TestSection.id != section.id)
+        .order_by(TestSection.position.asc(), TestSection.id.asc())
+    )
+    if sibling is None:
+        raise HTTPException(status_code=409, detail="A test must keep at least one section.")
+    questions = db.scalars(select(Question).where(Question.section_id == section.id)).all()
+    for question in questions:
+        question.section_id = sibling.id
+    db.delete(section)
+    db.commit()
+    return {"deleted": True, "moved_to_section_id": sibling.id}
+
+
 @app.post("/admin/questions", response_model=QuestionPublicOut)
 def admin_add_question(
     payload: QuestionCreateIn,
@@ -1065,27 +1486,44 @@ def admin_add_question(
     config = db.get(TestConfig, payload.test_config_id)
     if config is None:
         raise HTTPException(status_code=404, detail="Test config not found.")
-    cleaned_options = [item.strip() for item in payload.options]
-    if any(not item for item in cleaned_options):
-        raise HTTPException(status_code=400, detail="All options are required.")
-    if len(set(item.lower() for item in cleaned_options)) != len(cleaned_options):
-        raise HTTPException(status_code=400, detail="Question options must be unique.")
-    clean_correct_indices = sorted({int(item) for item in payload.correct_indices if int(item) >= 0})
-    if not clean_correct_indices:
-        raise HTTPException(status_code=400, detail="At least one correct answer must be selected.")
-    if any(item >= len(cleaned_options) for item in clean_correct_indices):
-        raise HTTPException(status_code=400, detail="Correct answer index is out of bounds.")
+    section = db.get(TestSection, payload.section_id) if payload.section_id else None
+    if section is None:
+        section = ordered_sections(config)[0] if config.sections else None
+    if section is None:
+        section = TestSection(test_config_id=config.id, title="Main Section", position=1)
+        db.add(section)
+        db.flush()
+    if section.test_config_id != config.id:
+        raise HTTPException(status_code=400, detail="Section does not belong to this test.")
+    question_type = payload.question_type
+    cleaned_options, clean_correct_indices, clean_accepted_answers = validate_question_definition(
+        question_type,
+        payload.options,
+        payload.correct_indices,
+        payload.accepted_answers,
+    )
 
     question = Question(
         test_config_id=payload.test_config_id,
+        section_id=section.id,
         question_text=payload.question_text.strip(),
-        options_json=build_question_payload(cleaned_options, clean_correct_indices),
-        correct_index=clean_correct_indices[0],
+        options_json=build_question_payload(cleaned_options, clean_correct_indices, clean_accepted_answers),
+        correct_index=clean_correct_indices[0] if clean_correct_indices else 0,
+        question_type=question_type.value,
+        points=payload.points,
     )
     db.add(question)
     db.commit()
     db.refresh(question)
-    return QuestionPublicOut(id=question.id, question_text=question.question_text, options=cleaned_options)
+    return QuestionPublicOut(
+        id=question.id,
+        section_id=question.section_id,
+        section_title=section.title,
+        question_text=question.question_text,
+        question_type=question_type,
+        points=question.points,
+        options=cleaned_options,
+    )
 
 
 @app.get("/admin/questions", response_model=list[QuestionAdminOut])
@@ -1112,35 +1550,89 @@ def admin_update_question(
     if question is None:
         raise HTTPException(status_code=404, detail="Question not found.")
 
+    if payload.section_id is not None:
+        section = db.get(TestSection, payload.section_id)
+        if section is None or section.test_config_id != question.test_config_id:
+            raise HTTPException(status_code=400, detail="Section does not belong to this test.")
+        question.section_id = section.id
+
     if payload.question_text is not None:
         question.question_text = payload.question_text.strip()
 
-    options, correct_indices = parse_question_payload(question.options_json, question.correct_index)
+    current_type = parse_question_type(question.question_type)
+    question_type = payload.question_type or current_type
+    options, correct_indices, accepted_answers = parse_question_details(question.options_json, question.correct_index)
     if payload.options is not None:
-        cleaned_options = [item.strip() for item in payload.options]
-        if any(not item for item in cleaned_options):
-            raise HTTPException(status_code=400, detail="All options are required.")
-        if len(set(item.lower() for item in cleaned_options)) != len(cleaned_options):
-            raise HTTPException(status_code=400, detail="Question options must be unique.")
-        options = cleaned_options
+        options = payload.options
         correct_indices = [item for item in correct_indices if item < len(options)]
 
     if payload.correct_indices is not None:
-        candidate_indices = sorted({int(item) for item in payload.correct_indices if int(item) >= 0})
-        if not candidate_indices:
-            raise HTTPException(status_code=400, detail="At least one correct answer must be selected.")
-        if any(item >= len(options) for item in candidate_indices):
-            raise HTTPException(status_code=400, detail="Correct answer index is out of bounds for provided options.")
-        correct_indices = candidate_indices
-    elif not correct_indices:
-        raise HTTPException(status_code=400, detail="At least one correct answer must be selected.")
+        correct_indices = payload.correct_indices
+    if payload.accepted_answers is not None:
+        accepted_answers = payload.accepted_answers
+    if payload.points is not None:
+        question.points = payload.points
 
-    question.correct_index = correct_indices[0]
-    question.options_json = build_question_payload(options, correct_indices)
+    options, correct_indices, accepted_answers = validate_question_definition(
+        question_type,
+        options,
+        correct_indices,
+        accepted_answers,
+    )
+    question.question_type = question_type.value
+    question.correct_index = correct_indices[0] if correct_indices else 0
+    question.options_json = build_question_payload(options, correct_indices, accepted_answers)
 
     db.commit()
     db.refresh(question)
     return serialize_question_admin(question)
+
+
+@app.patch("/admin/questions/batch", response_model=list[QuestionAdminOut])
+def admin_batch_update_questions(
+    payload: QuestionBatchUpdateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    question_ids = sorted({int(item) for item in payload.question_ids})
+    questions = db.scalars(select(Question).where(Question.id.in_(question_ids))).all()
+    if len(questions) != len(question_ids):
+        raise HTTPException(status_code=404, detail="One or more questions were not found.")
+
+    section = None
+    if payload.section_id is not None:
+        section = db.get(TestSection, payload.section_id)
+        if section is None:
+            raise HTTPException(status_code=404, detail="Section not found.")
+        test_ids = {question.test_config_id for question in questions}
+        if test_ids != {section.test_config_id}:
+            raise HTTPException(status_code=400, detail="Selected questions must belong to the target test.")
+
+    for question in questions:
+        if section is not None:
+            question.section_id = section.id
+        if payload.points is not None:
+            question.points = payload.points
+    db.commit()
+    for question in questions:
+        db.refresh(question)
+    return [serialize_question_admin(question) for question in questions]
+
+
+@app.post("/admin/questions/batch-delete")
+def admin_batch_delete_questions(
+    payload: QuestionBatchDeleteIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    question_ids = sorted({int(item) for item in payload.question_ids})
+    questions = db.scalars(select(Question).where(Question.id.in_(question_ids))).all()
+    if len(questions) != len(question_ids):
+        raise HTTPException(status_code=404, detail="One or more questions were not found.")
+    for question in questions:
+        db.delete(question)
+    db.commit()
+    return {"deleted": len(questions)}
 
 
 @app.delete("/admin/questions/{question_id}")
@@ -1165,20 +1657,7 @@ def user_list_test_catalog(
     configs = db.scalars(
         select(TestConfig).where(TestConfig.is_active.is_(True)).order_by(TestConfig.topic_name, TestConfig.level_name)
     ).all()
-    items = []
-    for config in configs:
-        items.append(
-            TestConfigOut(
-                id=config.id,
-                topic_name=config.topic_name,
-                level_name=config.level_name,
-                duration_seconds=config.duration_seconds,
-                passing_percent=config.passing_percent,
-                is_active=config.is_active,
-                question_count=len(config.questions),
-            )
-        )
-    return items
+    return [serialize_test_config(config) for config in configs]
 
 
 @app.post("/tests/start/{test_config_id}", response_model=TestStartOut)
@@ -1195,28 +1674,50 @@ def user_start_test(
     if len(config.questions) == 0:
         raise HTTPException(status_code=400, detail="This test has no questions yet.")
 
+    randomizer = secrets.SystemRandom()
+    selected_questions = select_questions_for_attempt(config, randomizer)
+    if not selected_questions:
+        raise HTTPException(status_code=400, detail="No questions are available for this test.")
+
     current_user.credits -= 1
-    attempt = Attempt(user_id=current_user.id, test_config_id=config.id, status=AttemptStatus.IN_PROGRESS.value)
+    attempt = Attempt(
+        user_id=current_user.id,
+        test_config_id=config.id,
+        status=AttemptStatus.IN_PROGRESS.value,
+        total_questions=len(selected_questions),
+        max_score=sum(max(int(question.points or 1), 1) for question in selected_questions),
+    )
     db.add(attempt)
+
+    questions_out = []
+    variant_questions = []
+    for question in selected_questions:
+        options = parse_options(question.options_json, question.correct_index)
+        option_index_map = list(range(len(options)))
+        if config.shuffle_options and len(option_index_map) > 1:
+            randomizer.shuffle(option_index_map)
+        display_options = [options[index] for index in option_index_map]
+        variant_questions.append({"id": question.id, "option_index_map": option_index_map})
+        questions_out.append(
+            QuestionPublicOut(
+                id=question.id,
+                section_id=question.section_id,
+                section_title=question.section.title if question.section else None,
+                question_text=question.question_text,
+                question_type=parse_question_type(question.question_type),
+                points=max(int(question.points or 1), 1),
+                options=display_options,
+            )
+        )
+    attempt.question_variants_json = json.dumps({"questions": variant_questions})
     db.commit()
     db.refresh(attempt)
-
-    # We return a randomized question order for each attempt session.
-    shuffled_questions = list(config.questions)
-    secrets.SystemRandom().shuffle(shuffled_questions)
-    questions_out = [
-        QuestionPublicOut(
-            id=question.id,
-            question_text=question.question_text,
-            options=parse_options(question.options_json),
-        )
-        for question in shuffled_questions
-    ]
     return TestStartOut(
         attempt_id=attempt.id,
         duration_seconds=config.duration_seconds,
         passing_percent=config.passing_percent,
         remaining_credits=current_user.credits,
+        max_cheat_violations=max(int(config.max_cheat_violations or MAX_CHEAT_VIOLATIONS), 1),
         questions=questions_out,
     )
 
@@ -1238,30 +1739,73 @@ def user_submit_test(
     if config is None:
         raise HTTPException(status_code=404, detail="Test config not found.")
 
-    questions = list(config.questions)
-    if not questions:
+    config_questions = list(config.questions)
+    if not config_questions:
         raise HTTPException(status_code=400, detail="No questions configured for this test.")
+    question_by_id = {question.id: question for question in config_questions}
+    variant_rows = parse_attempt_variants(attempt.question_variants_json)
+    variant_by_question_id: dict[int, dict] = {}
+    question_ids: list[int] = []
+    for row in variant_rows:
+        try:
+            question_id = int(row.get("id"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if question_id in question_by_id:
+            question_ids.append(question_id)
+            variant_by_question_id[question_id] = row
+    questions = [question_by_id[question_id] for question_id in question_ids] if question_ids else config_questions
 
     score = 0
+    max_score = 0
     total_questions = len(questions)
     answer_map = payload.answers
 
     for question in questions:
-        _, correct_indices = parse_question_payload(question.options_json, question.correct_index)
-        selected_raw = answer_map.get(question.id, -1)
+        question_type = parse_question_type(question.question_type)
+        options, correct_indices, accepted_answers = parse_question_details(question.options_json, question.correct_index)
+        points = max(int(question.points or 1), 1)
+        max_score += points
+        selected_raw = answer_map.get(question.id, "" if question_type == QuestionType.OPEN_QUESTION else -1)
+
+        if question_type == QuestionType.OPEN_QUESTION:
+            selected_answer = normalize_answer_text(selected_raw) if isinstance(selected_raw, str) else ""
+            accepted = {normalize_answer_text(answer) for answer in accepted_answers}
+            if selected_answer and selected_answer in accepted:
+                score += points
+            continue
+
         if isinstance(selected_raw, list):
-            selected_indices = sorted({int(item) for item in selected_raw if isinstance(item, int) and item >= 0})
+            selected_indices = sorted(
+                {
+                    int(item)
+                    for item in selected_raw
+                    if isinstance(item, int) and item >= 0
+                }
+            )
         elif isinstance(selected_raw, int) and selected_raw >= 0:
             selected_indices = [selected_raw]
         else:
             selected_indices = []
-        if selected_indices == correct_indices:
-            score += 1
+        option_map = variant_by_question_id.get(question.id, {}).get("option_index_map")
+        if not isinstance(option_map, list) or len(option_map) != len(options):
+            option_map = list(range(len(options)))
+        selected_original_indices = sorted(
+            {
+                int(option_map[index])
+                for index in selected_indices
+                if 0 <= index < len(option_map)
+            }
+        )
+        if selected_original_indices == correct_indices:
+            score += points
 
-    success_percent = (score / total_questions) * 100
+    max_score = max(max_score, 1)
+    success_percent = (score / max_score) * 100
     passed = success_percent >= config.passing_percent
     attempt.score = score
     attempt.total_questions = total_questions
+    attempt.max_score = max_score
     attempt.passed = passed
     attempt.status = AttemptStatus.COMPLETED.value if passed else AttemptStatus.FAILED.value
     attempt.ended_at = dt.datetime.utcnow()
@@ -1273,7 +1817,7 @@ def user_submit_test(
             username=current_user.username,
             topic_name=config.topic_name,
             level_name=config.level_name,
-            score_text=f"{score}/{total_questions}",
+            score_text=f"{score}/{max_score}",
         )
 
     db.refresh(current_user)
@@ -1282,8 +1826,81 @@ def user_submit_test(
         passed=passed,
         score=score,
         total_questions=total_questions,
+        max_score=max_score,
         success_percent=round(success_percent, 2),
         remaining_credits=current_user.credits,
+        disqualified=attempt.disqualified,
+    )
+
+
+@app.post("/tests/violation/{attempt_id}", response_model=CheatViolationOut)
+def user_report_test_violation(
+    attempt_id: int,
+    payload: CheatViolationIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    attempt = db.get(Attempt, attempt_id)
+    if attempt is None or attempt.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Attempt not found.")
+
+    if attempt.status != AttemptStatus.IN_PROGRESS.value:
+        config = db.get(TestConfig, attempt.test_config_id)
+        max_violations = max(int((config.max_cheat_violations if config else None) or MAX_CHEAT_VIOLATIONS), 1)
+        db.refresh(current_user)
+        result = SubmitAttemptOut(
+            attempt_id=attempt.id,
+            passed=attempt.passed,
+            score=attempt.score,
+            total_questions=attempt.total_questions,
+            max_score=question_max_score(attempt),
+            success_percent=0.0 if attempt.disqualified else round((attempt.score / question_max_score(attempt)) * 100, 2),
+            remaining_credits=current_user.credits,
+            disqualified=attempt.disqualified,
+        )
+        return CheatViolationOut(
+            attempt_id=attempt.id,
+            violations=int(attempt.cheat_violations or 0),
+            max_violations=max_violations,
+            failed=attempt.disqualified or attempt.status == AttemptStatus.FAILED.value,
+            result=result,
+        )
+
+    config = db.get(TestConfig, attempt.test_config_id)
+    max_violations = max(int((config.max_cheat_violations if config else None) or MAX_CHEAT_VIOLATIONS), 1)
+    attempt.cheat_violations = int(attempt.cheat_violations or 0) + 1
+    failed = attempt.cheat_violations >= max_violations
+    result = None
+    if failed:
+        attempt.score = 0
+        attempt.total_questions = max(int(attempt.total_questions or 0), len(parse_attempt_variants(attempt.question_variants_json)))
+        attempt.max_score = question_max_score(attempt)
+        attempt.passed = False
+        attempt.disqualified = True
+        attempt.status = AttemptStatus.FAILED.value
+        attempt.ended_at = dt.datetime.utcnow()
+
+    db.commit()
+    db.refresh(current_user)
+    db.refresh(attempt)
+    if failed:
+        result = SubmitAttemptOut(
+            attempt_id=attempt.id,
+            passed=False,
+            score=0,
+            total_questions=attempt.total_questions,
+            max_score=question_max_score(attempt),
+            success_percent=0.0,
+            remaining_credits=current_user.credits,
+            disqualified=True,
+        )
+
+    return CheatViolationOut(
+        attempt_id=attempt.id,
+        violations=attempt.cheat_violations,
+        max_violations=max_violations,
+        failed=failed,
+        result=result,
     )
 
 
@@ -1319,7 +1936,7 @@ def social_test_results(
         user = user_map.get(attempt.user_id)
         if user is None:
             continue
-        total = max(attempt.total_questions, 1)
+        total = question_max_score(attempt)
         success_percent = (attempt.score / total) * 100
         results.append(
             TestResultHistoryOut(
@@ -1331,7 +1948,9 @@ def social_test_results(
                 level_name=config.level_name,
                 score=attempt.score,
                 total_questions=attempt.total_questions,
+                max_score=total,
                 passed=attempt.passed,
+                disqualified=bool(attempt.disqualified),
                 success_percent=round(success_percent, 2),
                 ended_at=attempt.ended_at,
             )

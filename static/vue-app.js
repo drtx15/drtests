@@ -8,6 +8,7 @@ createApp({
             authenticated: false,
             me: null,
             view: "dashboard",
+            profileMenuOpen: false,
             error: "",
             success: "",
             login: {
@@ -16,7 +17,6 @@ createApp({
             },
             testSearchQuery: "",
             selectedTopicFilter: "",
-            userSearchQuery: "",
             commentDrafts: {},
             commentVisibleCounts: {},
             resultsModal: {
@@ -24,6 +24,27 @@ createApp({
                 loading: false,
                 test: null,
                 attempts: [],
+            },
+            testSession: {
+                active: false,
+                loading: false,
+                submitting: false,
+                submit_confirm_open: false,
+                test: null,
+                attempt_id: 0,
+                duration_seconds: 0,
+                remaining_seconds: 0,
+                passing_percent: 0,
+                remaining_credits: 0,
+                max_violations: 3,
+                violation_count: 0,
+                last_violation_at: 0,
+                security_message: "",
+                questions: [],
+                current_index: 0,
+                answers: {},
+                result: null,
+                timer_id: null,
             },
             dashboard: {
                 profile: {
@@ -52,13 +73,17 @@ createApp({
             admin: {
                 users: [],
                 test_configs: [],
+                sections: [],
                 questions: [],
                 activeTab: "tests",
                 testSearchQuery: "",
                 userSearchQuery: "",
                 selectedTestConfigId: 0,
                 selectedUserId: 0,
+                selectedUserAttemptId: 0,
+                selectedQuestionIds: [],
                 selectedUserStats: null,
+                userModalOpen: false,
                 createUser: {
                     username: "",
                     email: "",
@@ -84,16 +109,38 @@ createApp({
                     level_name: "",
                     duration_minutes: 15,
                     passing_percent: 60,
+                    questions_per_attempt: 0,
+                    shuffle_options: true,
+                    max_cheat_violations: 3,
                     is_active: true,
+                },
+                sectionModalOpen: false,
+                sectionModalMode: "create",
+                sectionForm: {
+                    id: 0,
+                    test_config_id: 0,
+                    title: "",
+                    questions_per_attempt: 0,
+                    shuffle_questions: true,
+                    position: 1,
+                },
+                batchModalOpen: false,
+                batchForm: {
+                    section_id: 0,
+                    points: "",
                 },
                 questionModalOpen: false,
                 questionModalMode: "create",
                 questionForm: {
                     id: 0,
                     test_config_id: 0,
+                    section_id: 0,
                     question_text: "",
+                    question_type: "one_answer",
+                    points: 1,
                     options: ["", "", "", ""],
                     correct_indices: [],
+                    accepted_answers_text: "",
                 },
                 confirmModalOpen: false,
                 confirmModal: {
@@ -108,11 +155,53 @@ createApp({
         isAdmin() {
             return this.me && (this.me.role === "admin" || this.me.role === "super_admin");
         },
-        filteredActiveUsers() {
-            const users = this.dashboard?.social_dashboard?.active_users || [];
-            const query = this.userSearchQuery.trim().toLowerCase();
-            if (!query) return users;
-            return users.filter((user) => String(user.username || "").toLowerCase().includes(query));
+        weeklyLeaderboard() {
+            const results = this.dashboard?.social_dashboard?.recent_results || [];
+            const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+            const grouped = new Map();
+
+            for (const result of results) {
+                const endedAt = result.ended_at ? new Date(result.ended_at).getTime() : 0;
+                if (!endedAt || endedAt < cutoff) continue;
+                const key = String(result.user_id || result.username || "");
+                if (!key) continue;
+                const current = grouped.get(key) || {
+                    id: result.user_id,
+                    username: result.username,
+                    tests_done: 0,
+                    passed_tests: 0,
+                    success_total: 0,
+                };
+                current.tests_done += 1;
+                current.passed_tests += result.passed ? 1 : 0;
+                current.success_total += Number(result.success_percent) || 0;
+                grouped.set(key, current);
+            }
+
+            const weekly = Array.from(grouped.values()).map((user) => ({
+                id: user.id,
+                username: user.username,
+                tests_done: user.tests_done,
+                success_rate_percent: user.tests_done ? (user.passed_tests / user.tests_done) * 100 : 0,
+                average_score_percent: user.tests_done ? user.success_total / user.tests_done : 0,
+            }));
+
+            const fallback = (this.dashboard?.social_dashboard?.active_users || []).map((user) => ({
+                ...user,
+                average_score_percent: Number(user.success_rate_percent) || 0,
+            }));
+
+            const source = weekly.length ? weekly : fallback;
+            return source
+                .slice()
+                .sort((a, b) => {
+                    const successDelta = (Number(b.success_rate_percent) || 0) - (Number(a.success_rate_percent) || 0);
+                    if (successDelta) return successDelta;
+                    const testsDelta = (Number(b.tests_done) || 0) - (Number(a.tests_done) || 0);
+                    if (testsDelta) return testsDelta;
+                    return String(a.username || "").localeCompare(String(b.username || ""));
+                })
+                .slice(0, 5);
         },
         filteredTests() {
             const tests = this.dashboard?.social_dashboard?.tests || [];
@@ -129,6 +218,25 @@ createApp({
                 if (test.topic_name) topics.add(test.topic_name);
             }
             return Array.from(topics).sort((a, b) => a.localeCompare(b));
+        },
+        testCurrentQuestion() {
+            return this.testSession.questions[this.testSession.current_index] || null;
+        },
+        testAnsweredCount() {
+            return Object.keys(this.testSession.answers || {}).length;
+        },
+        testUnansweredCount() {
+            return Math.max((this.testSession.questions.length || 0) - this.testAnsweredCount, 0);
+        },
+        testProgressPercent() {
+            const total = this.testSession.questions.length || 1;
+            return Math.round(((this.testSession.current_index + 1) / total) * 100);
+        },
+        testTimerLabel() {
+            const seconds = Math.max(Number(this.testSession.remaining_seconds) || 0, 0);
+            const minutes = Math.floor(seconds / 60);
+            const remainder = seconds % 60;
+            return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
         },
         userResults() {
             const results = this.dashboard?.social_dashboard?.recent_results || [];
@@ -198,11 +306,11 @@ createApp({
             const attempts = this.resultsModal.attempts || [];
             if (!attempts.length) return "-";
             const best = attempts.reduce((winner, item) => {
-                const winnerTotal = Math.max(Number(winner.total_questions) || 0, 1);
-                const itemTotal = Math.max(Number(item.total_questions) || 0, 1);
+                const winnerTotal = this.scoreTotal(winner);
+                const itemTotal = this.scoreTotal(item);
                 return Number(item.score) / itemTotal > Number(winner.score) / winnerTotal ? item : winner;
             }, attempts[0]);
-            return `${best.score}/${best.total_questions}`;
+            return this.scoreLabel(best);
         },
         adminTestSubmitLabel() {
             return this.admin.testFormMode === "update" ? "Update Test" : "Create Test";
@@ -235,26 +343,46 @@ createApp({
             const selectedId = Number(this.admin.selectedTestConfigId);
             return this.admin.test_configs.find((item) => item.id === selectedId) || this.admin.test_configs[0];
         },
+        activeAdminTestSections() {
+            const target = this.activeAdminTestConfig;
+            if (!target) return [];
+            const targetId = Number(target.id);
+            return (this.admin.sections || [])
+                .filter((item) => Number(item.test_config_id) === targetId)
+                .sort((a, b) => Number(a.position || 0) - Number(b.position || 0) || Number(a.id) - Number(b.id));
+        },
         activeAdminUser() {
             if (!this.admin.users.length) return null;
             const selectedId = Number(this.admin.selectedUserId);
             return this.admin.users.find((item) => item.id === selectedId) || this.admin.users[0];
         },
+        activeAdminUserRecord() {
+            const attempts = this.admin.selectedUserStats?.attempts || [];
+            const selectedId = Number(this.admin.selectedUserAttemptId);
+            return attempts.find((item) => Number(item.id) === selectedId) || null;
+        },
         activeAdminTestQuestions() {
             const target = this.activeAdminTestConfig;
             if (!target) return [];
             const targetId = Number(target.id);
-            return (this.admin.questions || []).filter((item) => Number(item.test_config_id) === targetId);
+            return (this.admin.questions || [])
+                .filter((item) => Number(item.test_config_id) === targetId)
+                .sort((a, b) => Number(a.section_id || 0) - Number(b.section_id || 0) || Number(a.id) - Number(b.id));
         },
-        adminQuestionOptionIndexes() {
-            const questions = this.activeAdminTestQuestions;
-            if (!questions.length) return [0, 1, 2];
-            let maxOptions = 0;
-            for (const question of questions) {
-                maxOptions = Math.max(maxOptions, Array.isArray(question.options) ? question.options.length : 0);
-            }
-            const safeCount = Math.min(Math.max(maxOptions, 3), 6);
-            return Array.from({ length: safeCount }, (_item, index) => index);
+        selectedAdminQuestionCount() {
+            return this.admin.selectedQuestionIds.length;
+        },
+        adminUserModalTitle() {
+            return this.admin.userFormMode === "update" ? "Edit User" : "Add User";
+        },
+        adminUserSubmitLabel() {
+            return this.admin.userFormMode === "update" ? "Save User" : "Create User";
+        },
+        sectionModalTitle() {
+            return this.admin.sectionModalMode === "edit" ? "Edit Section" : "Add Section";
+        },
+        sectionSubmitLabel() {
+            return this.admin.sectionModalMode === "edit" ? "Save Section" : "Create Section";
         },
         questionModalTitle() {
             return this.admin.questionModalMode === "edit" ? "Change Question" : "Add Question";
@@ -266,11 +394,13 @@ createApp({
     methods: {
         pathToView(pathname) {
             if (pathname === "/profile") return "profile";
+            if (pathname === "/test") return "test";
             if (pathname === "/admin") return "admin";
             return "dashboard";
         },
         viewToPath(view) {
             if (view === "profile") return "/profile";
+            if (view === "test") return "/test";
             if (view === "admin") return "/admin";
             return "/dashboard";
         },
@@ -306,6 +436,16 @@ createApp({
                 background: `linear-gradient(135deg, hsl(${hue} 70% 56%), hsl(${nextHue} 70% 44%))`,
             };
         },
+        toggleProfileMenu() {
+            this.profileMenuOpen = !this.profileMenuOpen;
+        },
+        closeProfileMenu() {
+            this.profileMenuOpen = false;
+        },
+        async goToProfile() {
+            this.closeProfileMenu();
+            await this.setView("profile");
+        },
         roleLabel(role) {
             return String(role || "user")
                 .replace(/_/g, " ")
@@ -333,7 +473,7 @@ createApp({
         },
         lastCommentLabel(testId) {
             const comments = this.dashboard.comments_by_test[testId] || [];
-            if (!comments.length) return "No comments yet";
+            if (!comments.length) return "";
             return `Last comment ${this.formatDate(comments[0].created_at)}`;
         },
         async openResults(test) {
@@ -364,21 +504,405 @@ createApp({
                 attempts: [],
             };
         },
+        clearTestTimer() {
+            if (this.testSession.timer_id) {
+                window.clearInterval(this.testSession.timer_id);
+                this.testSession.timer_id = null;
+            }
+        },
+        resetTestSession() {
+            this.clearTestTimer();
+            this.testSession = {
+                active: false,
+                loading: false,
+                submitting: false,
+                submit_confirm_open: false,
+                test: null,
+                attempt_id: 0,
+                duration_seconds: 0,
+                remaining_seconds: 0,
+                passing_percent: 0,
+                remaining_credits: 0,
+                max_violations: 3,
+                violation_count: 0,
+                last_violation_at: 0,
+                security_message: "",
+                questions: [],
+                current_index: 0,
+                answers: {},
+                result: null,
+                timer_id: null,
+            };
+        },
+        safeTestForSession(test) {
+            return {
+                id: Number(test?.id) || 0,
+                topic_name: String(test?.topic_name || ""),
+                level_name: String(test?.level_name || ""),
+                duration_seconds: Number(test?.duration_seconds) || 0,
+                passing_percent: Number(test?.passing_percent) || 0,
+                questions_per_attempt: Number(test?.questions_per_attempt) || 0,
+                question_count: Number(test?.question_count) || 0,
+                max_cheat_violations: Number(test?.max_cheat_violations) || 3,
+            };
+        },
+        enterTestMode(test) {
+            this.clearNotices();
+            const selectedTest = this.safeTestForSession(test);
+            if (!selectedTest.id) {
+                this.error = "Select a test from the dashboard.";
+                return;
+            }
+            this.resetTestSession();
+            this.testSession.test = selectedTest;
+            this.dashboard.social_dashboard.tests = [];
+            this.dashboard.comments_by_test = {};
+            this.view = "test";
+            window.history.pushState({}, "", "/test");
+        },
+        startTestTimer() {
+            this.clearTestTimer();
+            this.testSession.timer_id = window.setInterval(() => {
+                if (!this.testSession.active || this.testSession.result) {
+                    this.clearTestTimer();
+                    return;
+                }
+                if (this.testSession.remaining_seconds <= 0) {
+                    this.clearTestTimer();
+                    this.submitWebTest(true, "timer");
+                    return;
+                }
+                this.testSession.remaining_seconds -= 1;
+            }, 1000);
+        },
+        async startWebTest(test = this.testSession.test) {
+            this.clearNotices();
+            const selectedTest = this.safeTestForSession(test);
+            if (!selectedTest.id) {
+                this.error = "Select a test from the dashboard.";
+                return;
+            }
+            this.resetTestSession();
+            this.testSession.test = selectedTest;
+            this.testSession.loading = true;
+            this.busy = true;
+            try {
+                const payload = await this.request("POST", `/webapi/tests/start/${selectedTest.id}`);
+                this.testSession = {
+                    active: true,
+                    loading: false,
+                    submitting: false,
+                    submit_confirm_open: false,
+                    test: selectedTest,
+                    attempt_id: Number(payload.attempt_id),
+                    duration_seconds: Number(payload.duration_seconds) || 0,
+                    remaining_seconds: Number(payload.duration_seconds) || 0,
+                    passing_percent: Number(payload.passing_percent) || 0,
+                    remaining_credits: Number(payload.remaining_credits) || 0,
+                    max_violations: Number(payload.max_cheat_violations) || 3,
+                    violation_count: 0,
+                    last_violation_at: 0,
+                    security_message: "Secure mode active. Keep this window focused until you submit.",
+                    questions: payload.questions || [],
+                    current_index: 0,
+                    answers: {},
+                    result: null,
+                    timer_id: null,
+                };
+                this.dashboard.social_dashboard.tests = [];
+                this.dashboard.comments_by_test = {};
+                this.view = "test";
+                if (window.location.pathname !== "/test") {
+                    window.history.pushState({}, "", "/test");
+                }
+                this.startTestTimer();
+            } catch (error) {
+                this.error = error.message;
+                this.testSession.loading = false;
+            } finally {
+                this.busy = false;
+            }
+        },
+        isOpenQuestion(question) {
+            return question?.question_type === "open_question";
+        },
+        isMultipleQuestion(question) {
+            return question?.question_type === "multiple_choice";
+        },
+        testAnswer(question) {
+            if (!question) return undefined;
+            return this.testSession.answers[question.id];
+        },
+        isSingleAnswerSelected(question, optionIndex) {
+            return Number(this.testAnswer(question)) === Number(optionIndex);
+        },
+        isMultipleAnswerSelected(question, optionIndex) {
+            const answer = this.testAnswer(question);
+            return Array.isArray(answer) && answer.includes(optionIndex);
+        },
+        setSingleAnswer(question, optionIndex) {
+            if (!question) return;
+            this.testSession.answers[question.id] = optionIndex;
+        },
+        toggleMultipleAnswer(question, optionIndex, checked) {
+            if (!question) return;
+            const current = new Set(Array.isArray(this.testSession.answers[question.id]) ? this.testSession.answers[question.id] : []);
+            if (checked) current.add(optionIndex);
+            else current.delete(optionIndex);
+            this.testSession.answers[question.id] = Array.from(current).sort((a, b) => a - b);
+        },
+        openAnswerValue(question) {
+            return String(this.testSession.answers[question?.id] || "");
+        },
+        setOpenAnswer(question, value) {
+            if (!question) return;
+            this.testSession.answers[question.id] = String(value || "");
+        },
+        async reportTestViolation(reason) {
+            if (!this.testSession.active || this.testSession.result || this.testSession.submitting || !this.testSession.attempt_id) return;
+            const now = Date.now();
+            if (now - Number(this.testSession.last_violation_at || 0) < 1400) return;
+            this.testSession.last_violation_at = now;
+            try {
+                const data = await this.request("POST", `/webapi/tests/violation/${this.testSession.attempt_id}`, {
+                    reason,
+                });
+                this.testSession.violation_count = Number(data.violations) || this.testSession.violation_count;
+                this.testSession.max_violations = Number(data.max_violations) || this.testSession.max_violations;
+                if (data.failed && data.result) {
+                    this.clearTestTimer();
+                    this.testSession.active = false;
+                    this.testSession.result = data.result;
+                    this.testSession.security_message = "Attempt failed because secure mode was violated.";
+                    await this.loadDashboard();
+                    this.error = "Attempt failed because secure mode was violated.";
+                    return;
+                }
+                this.testSession.security_message = `Secure mode warning ${this.testSession.violation_count}/${this.testSession.max_violations}. Keep the test window focused.`;
+            } catch (error) {
+                this.testSession.security_message = "Secure mode could not verify this action.";
+            }
+        },
+        handleTestVisibilityChange() {
+            if (document.hidden) {
+                this.reportTestViolation("tab_hidden");
+            }
+        },
+        handleTestWindowBlur() {
+            this.reportTestViolation("window_blur");
+        },
+        handleTestPageHide() {
+            if (!this.testSession.active || this.testSession.result || !this.testSession.attempt_id) return;
+            try {
+                const body = JSON.stringify({ reason: "page_leave" });
+                if (navigator.sendBeacon) {
+                    navigator.sendBeacon(`/webapi/tests/violation/${this.testSession.attempt_id}`, new Blob([body], { type: "application/json" }));
+                } else {
+                    fetch(`/webapi/tests/violation/${this.testSession.attempt_id}`, {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: { "Content-Type": "application/json" },
+                        body,
+                        keepalive: true,
+                    });
+                }
+            } catch (_err) {
+                // Best-effort report while the page is leaving.
+            }
+        },
+        handleBlockedTestAction(event) {
+            if (!this.testSession.active || this.testSession.result) return;
+            event.preventDefault();
+            this.reportTestViolation(event.type);
+        },
+        handleTestKeydown(event) {
+            if (!this.testSession.active || this.testSession.result) return;
+            const key = String(event.key || "").toLowerCase();
+            const blocked =
+                key === "f12" ||
+                (event.ctrlKey && event.shiftKey && ["i", "j", "c"].includes(key)) ||
+                (event.ctrlKey && ["l", "r", "u", "s", "p"].includes(key)) ||
+                (event.metaKey && ["l", "r", "u", "s", "p"].includes(key));
+            if (blocked) {
+                event.preventDefault();
+                this.reportTestViolation(`blocked_key_${key}`);
+            }
+        },
+        goToTestQuestion(index) {
+            if (index < 0 || index >= this.testSession.questions.length) return;
+            this.testSession.current_index = index;
+        },
+        openSubmitConfirm() {
+            if (!this.testSession.active || this.testSession.submitting || this.testSession.result) return;
+            this.testSession.submit_confirm_open = true;
+        },
+        closeSubmitConfirm() {
+            if (this.testSession.submitting) return;
+            this.testSession.submit_confirm_open = false;
+        },
+        async submitWebTest(skipConfirmation = false, reason = "manual") {
+            if (!this.testSession.active || this.testSession.submitting || this.testSession.result) return;
+            if (!skipConfirmation) {
+                this.openSubmitConfirm();
+                return;
+            }
+            this.clearNotices();
+            this.testSession.submit_confirm_open = false;
+            this.testSession.submitting = true;
+            this.busy = true;
+            try {
+                const result = await this.request("POST", `/webapi/tests/submit/${this.testSession.attempt_id}`, {
+                    answers: this.testSession.answers,
+                });
+                this.clearTestTimer();
+                this.testSession.result = result;
+                this.testSession.active = false;
+                await this.loadDashboard();
+                this.success = reason === "timer" ? "Time is up. Test submitted." : "Test submitted.";
+            } catch (error) {
+                this.error = error.message;
+                if (reason !== "timer") this.startTestTimer();
+            } finally {
+                this.testSession.submitting = false;
+                this.busy = false;
+            }
+        },
         selectAdminTest(testConfigId) {
             this.admin.selectedTestConfigId = Number(testConfigId) || 0;
+            this.clearSelectedQuestions();
+        },
+        async selectAdminTab(tab) {
+            this.admin.activeTab = tab;
+            if (tab === "users" && this.admin.selectedUserId && !this.admin.selectedUserStats) {
+                await this.selectUser({ silent: true });
+            }
         },
         async selectAdminUser(userId) {
             this.admin.selectedUserId = Number(userId) || 0;
-            if (this.admin.userFormMode === "update") {
-                await this.selectUser();
+            this.admin.selectedUserAttemptId = 0;
+            await this.selectUser({ silent: true });
+        },
+        selectAdminUserRecord(attemptId) {
+            this.admin.selectedUserAttemptId = Number(attemptId) || 0;
+        },
+        sectionQuestions(sectionId) {
+            const targetId = Number(sectionId);
+            return this.activeAdminTestQuestions
+                .filter((question) => Number(question.section_id) === targetId)
+                .sort((a, b) => Number(a.id) - Number(b.id));
+        },
+        sectionQuestionCount(section) {
+            return this.sectionQuestions(section?.id).length;
+        },
+        sectionDrawText(section) {
+            const count = this.sectionQuestionCount(section);
+            const draw = Number(section?.questions_per_attempt) || 0;
+            if (!count) return "0 questions";
+            if (!draw) return `All ${count}`;
+            return `Draw ${Math.min(draw, count)}/${count}`;
+        },
+        isQuestionSelected(questionId) {
+            return this.admin.selectedQuestionIds.includes(Number(questionId));
+        },
+        toggleQuestionSelection(questionId, checked) {
+            const id = Number(questionId);
+            const selected = new Set(this.admin.selectedQuestionIds.map((item) => Number(item)));
+            if (checked) selected.add(id);
+            else selected.delete(id);
+            this.admin.selectedQuestionIds = Array.from(selected).sort((a, b) => a - b);
+        },
+        toggleSectionSelection(section, checked) {
+            const selected = new Set(this.admin.selectedQuestionIds.map((item) => Number(item)));
+            for (const question of this.sectionQuestions(section?.id)) {
+                if (checked) selected.add(Number(question.id));
+                else selected.delete(Number(question.id));
             }
+            this.admin.selectedQuestionIds = Array.from(selected).sort((a, b) => a - b);
+        },
+        isSectionFullySelected(section) {
+            const questions = this.sectionQuestions(section?.id);
+            return Boolean(questions.length) && questions.every((question) => this.isQuestionSelected(question.id));
+        },
+        clearSelectedQuestions() {
+            this.admin.selectedQuestionIds = [];
         },
         optionLetter(index) {
             return String.fromCharCode(65 + Number(index));
         },
-        questionOptionAt(question, optionIndex) {
-            if (!Array.isArray(question?.options)) return "-";
-            return question.options[optionIndex] || "-";
+        scoreTotal(item) {
+            return Math.max(Number(item?.max_score || item?.total_questions) || 0, 1);
+        },
+        scoreLabel(item) {
+            if (item?.disqualified) return "Disqualified";
+            return `${Number(item?.score) || 0}/${this.scoreTotal(item)}`;
+        },
+        resultStatusText(item) {
+            if (item?.disqualified) return "Disqualified";
+            return item?.passed ? "Passed" : "Failed";
+        },
+        resultChipClass(item) {
+            if (item?.disqualified) return "dq";
+            return item?.passed ? "pass" : "fail";
+        },
+        adminAttemptStatusText(item) {
+            const status = String(item?.status || "");
+            if (status === "in_progress") return "In progress";
+            if (item?.disqualified) return "Disqualified";
+            return item?.passed ? "Passed" : "Failed";
+        },
+        adminAttemptChipClass(item) {
+            const status = String(item?.status || "");
+            if (status === "in_progress") return "neutral";
+            if (item?.disqualified) return "dq";
+            return item?.passed ? "pass" : "fail";
+        },
+        adminAttemptScoreLabel(item) {
+            if (!item) return "-";
+            if (item.disqualified) return "Disqualified";
+            return `${Number(item.score) || 0}/${this.scoreTotal(item)}`;
+        },
+        adminAttemptPercent(item) {
+            if (!item) return "0.00";
+            if (Number.isFinite(Number(item.success_percent))) {
+                return Number(item.success_percent).toFixed(2);
+            }
+            const total = this.scoreTotal(item);
+            return (((Number(item.score) || 0) / total) * 100).toFixed(2);
+        },
+        adminAttemptDuration(item) {
+            if (!item?.started_at) return "-";
+            const started = new Date(item.started_at);
+            const ended = item.ended_at ? new Date(item.ended_at) : new Date();
+            const seconds = Math.max(Math.floor((ended.getTime() - started.getTime()) / 1000), 0);
+            const minutes = Math.floor(seconds / 60);
+            const remainder = seconds % 60;
+            if (minutes >= 60) {
+                const hours = Math.floor(minutes / 60);
+                const minuteRemainder = minutes % 60;
+                return `${hours}h ${minuteRemainder}m`;
+            }
+            return `${minutes}m ${String(remainder).padStart(2, "0")}s`;
+        },
+        questionTypeLabel(type) {
+            const labels = {
+                true_false: "True/False",
+                multiple_choice: "Multiple choice",
+                one_answer: "One answer",
+                open_question: "Open question",
+            };
+            return labels[type] || "One answer";
+        },
+        questionUsesOptions(type = this.admin.questionForm.question_type) {
+            return type !== "open_question";
+        },
+        questionUsesAcceptedAnswers(type = this.admin.questionForm.question_type) {
+            return type === "open_question";
+        },
+        questionAllowsMultipleCorrect(type = this.admin.questionForm.question_type) {
+            return type === "multiple_choice";
+        },
+        questionOptionsLocked(type = this.admin.questionForm.question_type) {
+            return type === "true_false";
         },
         getQuestionCorrectIndices(question) {
             if (Array.isArray(question?.correct_indices) && question.correct_indices.length) {
@@ -396,11 +920,24 @@ createApp({
             return [];
         },
         questionCorrectText(question) {
+            if (question?.question_type === "open_question") {
+                const answers = Array.isArray(question?.accepted_answers) ? question.accepted_answers : [];
+                return answers.length ? answers.join(", ") : "-";
+            }
             const options = Array.isArray(question?.options) ? question.options : [];
             const indices = this.getQuestionCorrectIndices(question);
             if (!indices.length) return "-";
             const labels = indices.map((index) => options[index] || `Option ${this.optionLetter(index)}`);
             return labels.join(", ");
+        },
+        questionScoreText(question) {
+            const points = Math.max(Number(question?.points) || 1, 1);
+            return `${points} ${points === 1 ? "pt" : "pts"}`;
+        },
+        questionOptionCountText(question) {
+            if (question?.question_type === "open_question") return "Open response";
+            const count = Array.isArray(question?.options) ? question.options.length : 0;
+            return `${count} ${count === 1 ? "option" : "options"}`;
         },
         resetAdminTestForm() {
             this.admin.testForm = {
@@ -409,6 +946,9 @@ createApp({
                 level_name: "",
                 duration_minutes: 15,
                 passing_percent: 60,
+                questions_per_attempt: 0,
+                shuffle_options: true,
+                max_cheat_violations: 3,
                 is_active: true,
             };
         },
@@ -431,7 +971,6 @@ createApp({
         },
         openCreateUserMode() {
             this.admin.userFormMode = "create";
-            this.admin.selectedUserStats = null;
             this.admin.createUser = {
                 username: "",
                 email: "",
@@ -439,6 +978,7 @@ createApp({
                 role: "user",
                 credits: 0,
             };
+            this.admin.userModalOpen = true;
         },
         async openUpdateUserMode() {
             const target = this.activeAdminUser;
@@ -447,7 +987,14 @@ createApp({
                 return;
             }
             this.admin.userFormMode = "update";
-            await this.selectAdminUser(target.id);
+            this.admin.selectedUserId = Number(target.id) || 0;
+            await this.selectUser({ silent: true });
+            if (this.admin.selectedUserStats) {
+                this.admin.userModalOpen = true;
+            }
+        },
+        closeUserModal() {
+            this.admin.userModalOpen = false;
         },
         prepareEditTest(config) {
             this.admin.testFormMode = "update";
@@ -458,8 +1005,55 @@ createApp({
                 level_name: config.level_name,
                 duration_minutes: Number(config.duration_minutes),
                 passing_percent: Number(config.passing_percent),
+                questions_per_attempt: Number(config.questions_per_attempt) || 0,
+                shuffle_options: Boolean(config.shuffle_options),
+                max_cheat_violations: Number(config.max_cheat_violations) || 3,
                 is_active: Boolean(config.is_active),
             };
+        },
+        resetSectionForm(config = this.activeAdminTestConfig) {
+            const nextPosition = this.activeAdminTestSections.length + 1;
+            this.admin.sectionForm = {
+                id: 0,
+                test_config_id: Number(config?.id) || 0,
+                title: "",
+                questions_per_attempt: 0,
+                shuffle_questions: true,
+                position: nextPosition,
+            };
+        },
+        openAddSectionModal(config = this.activeAdminTestConfig) {
+            if (!config) return;
+            this.admin.sectionModalMode = "create";
+            this.resetSectionForm(config);
+            this.admin.sectionModalOpen = true;
+        },
+        openEditSectionModal(section) {
+            if (!section) return;
+            this.admin.sectionModalMode = "edit";
+            this.admin.sectionForm = {
+                id: Number(section.id) || 0,
+                test_config_id: Number(section.test_config_id) || Number(this.activeAdminTestConfig?.id) || 0,
+                title: String(section.title || ""),
+                questions_per_attempt: Number(section.questions_per_attempt) || 0,
+                shuffle_questions: Boolean(section.shuffle_questions),
+                position: Number(section.position) || 1,
+            };
+            this.admin.sectionModalOpen = true;
+        },
+        closeSectionModal() {
+            this.admin.sectionModalOpen = false;
+        },
+        openBatchModal() {
+            if (!this.admin.selectedQuestionIds.length) return;
+            this.admin.batchForm = {
+                section_id: 0,
+                points: "",
+            };
+            this.admin.batchModalOpen = true;
+        },
+        closeBatchModal() {
+            this.admin.batchModalOpen = false;
         },
         openConfirmModal(title, message, action) {
             this.admin.confirmModal = { title, message, action };
@@ -482,6 +1076,14 @@ createApp({
             }
             if (action === "delete-question") {
                 await this.deleteAdminQuestion();
+                return;
+            }
+            if (action === "delete-section") {
+                await this.deleteAdminSection();
+                return;
+            }
+            if (action === "delete-selected-questions") {
+                await this.deleteSelectedQuestions();
             }
         },
         requestDeleteAdminTest() {
@@ -510,34 +1112,74 @@ createApp({
                 "delete-question",
             );
         },
-        setQuestionTarget(testConfigId) {
+        requestDeleteAdminSection(section) {
+            if (!section) return;
+            this.admin.sectionModalMode = "edit";
+            this.admin.sectionForm = {
+                id: Number(section.id) || 0,
+                test_config_id: Number(section.test_config_id) || Number(this.activeAdminTestConfig?.id) || 0,
+                title: String(section.title || ""),
+                questions_per_attempt: Number(section.questions_per_attempt) || 0,
+                shuffle_questions: Boolean(section.shuffle_questions),
+                position: Number(section.position) || 1,
+            };
+            this.openConfirmModal(
+                "Delete Section",
+                `Delete "${section.title}"? Questions will move into the next section.`,
+                "delete-section",
+            );
+        },
+        requestDeleteSelectedQuestions() {
+            if (!this.admin.selectedQuestionIds.length) return;
+            this.openConfirmModal(
+                "Delete Selected Questions",
+                `Delete ${this.admin.selectedQuestionIds.length} selected questions? This action cannot be undone.`,
+                "delete-selected-questions",
+            );
+        },
+        setQuestionTarget(testConfigId, sectionId = 0) {
             this.admin.questionForm.test_config_id = Number(testConfigId) || 0;
+            this.admin.questionForm.section_id = Number(sectionId) || 0;
         },
         resetQuestionForm() {
             const keepTestId = Number(this.admin.questionForm.test_config_id) || 0;
+            const keepSectionId =
+                Number(this.admin.questionForm.section_id) ||
+                Number(this.activeAdminTestSections[0]?.id) ||
+                0;
             this.admin.questionForm = {
                 id: 0,
                 test_config_id: keepTestId,
+                section_id: keepSectionId,
                 question_text: "",
+                question_type: "one_answer",
+                points: 1,
                 options: ["", "", "", ""],
                 correct_indices: [],
+                accepted_answers_text: "",
             };
         },
-        openAddQuestionModal(config) {
+        openAddQuestionModal(config, section = null) {
             this.admin.questionModalMode = "create";
-            this.setQuestionTarget(config?.id);
+            this.setQuestionTarget(config?.id, section?.id || this.activeAdminTestSections[0]?.id || 0);
             this.resetQuestionForm();
             this.admin.questionModalOpen = true;
         },
         openEditQuestionModal(question) {
             const options = Array.isArray(question?.options) ? question.options.map((item) => String(item)) : ["", ""];
+            const questionType = question?.question_type || "one_answer";
+            const acceptedAnswers = Array.isArray(question?.accepted_answers) ? question.accepted_answers : [];
             this.admin.questionModalMode = "edit";
             this.admin.questionForm = {
                 id: Number(question?.id) || 0,
                 test_config_id: Number(question?.test_config_id) || Number(this.activeAdminTestConfig?.id) || 0,
+                section_id: Number(question?.section_id) || Number(this.activeAdminTestSections[0]?.id) || 0,
                 question_text: String(question?.question_text || ""),
-                options: options.length >= 2 ? options : ["", ""],
+                question_type: questionType,
+                points: Math.max(Number(question?.points) || 1, 1),
+                options: questionType === "true_false" ? ["True", "False"] : options.length >= 2 ? options : ["", ""],
                 correct_indices: this.getQuestionCorrectIndices(question),
+                accepted_answers_text: acceptedAnswers.join("\n"),
             };
             this.admin.questionModalOpen = true;
         },
@@ -548,6 +1190,10 @@ createApp({
             return this.admin.questionForm.correct_indices.includes(index);
         },
         toggleCorrectOption(index, checked) {
+            if (!this.questionAllowsMultipleCorrect()) {
+                this.admin.questionForm.correct_indices = checked ? [index] : [];
+                return;
+            }
             const current = new Set(this.admin.questionForm.correct_indices);
             if (checked) {
                 current.add(index);
@@ -557,10 +1203,12 @@ createApp({
             this.admin.questionForm.correct_indices = Array.from(current).sort((a, b) => a - b);
         },
         addQuestionOption() {
+            if (!this.questionUsesOptions() || this.questionOptionsLocked()) return;
             if (this.admin.questionForm.options.length >= 10) return;
             this.admin.questionForm.options.push("");
         },
         removeQuestionOption(index) {
+            if (!this.questionUsesOptions() || this.questionOptionsLocked()) return;
             if (this.admin.questionForm.options.length <= 2) return;
             this.admin.questionForm.options.splice(index, 1);
             this.admin.questionForm.correct_indices = this.admin.questionForm.correct_indices
@@ -568,19 +1216,80 @@ createApp({
                 .map((item) => (item > index ? item - 1 : item))
                 .sort((a, b) => a - b);
         },
+        handleQuestionTypeChange() {
+            const form = this.admin.questionForm;
+            if (form.question_type === "true_false") {
+                form.options = ["True", "False"];
+                form.correct_indices = form.correct_indices.filter((item) => item === 0 || item === 1).slice(0, 1);
+                if (!form.correct_indices.length) form.correct_indices = [0];
+                form.accepted_answers_text = "";
+                return;
+            }
+            if (form.question_type === "open_question") {
+                form.options = [];
+                form.correct_indices = [];
+                return;
+            }
+            if (!Array.isArray(form.options) || form.options.length < 2) {
+                form.options = ["", "", "", ""];
+            } else if (form.options.length === 2 && form.options[0] === "True" && form.options[1] === "False") {
+                form.options = ["", "", "", ""];
+            }
+            form.accepted_answers_text = "";
+            if (form.question_type === "one_answer" && form.correct_indices.length > 1) {
+                form.correct_indices = [form.correct_indices[0]];
+            }
+        },
         validateQuestionForm() {
             const form = this.admin.questionForm;
-            const cleanedOptions = form.options.map((item) => String(item).trim());
+            const questionType = form.question_type || "one_answer";
+            const points = Number(form.points);
             if (!form.test_config_id) {
                 this.error = "Select a test before saving a question.";
                 return null;
             }
+            if (!form.section_id) {
+                this.error = "Select a section before saving a question.";
+                return null;
+            }
+            if (!form.question_text.trim()) {
+                this.error = "Question text is required.";
+                return null;
+            }
+            if (!Number.isInteger(points) || points < 1 || points > 100) {
+                this.error = "Score must be a whole number from 1 to 100.";
+                return null;
+            }
+            if (questionType === "open_question") {
+                const acceptedAnswers = String(form.accepted_answers_text || "")
+                    .split(/\r?\n/)
+                    .map((item) => item.trim())
+                    .filter(Boolean);
+                if (!acceptedAnswers.length) {
+                    this.error = "Open questions need at least one accepted answer.";
+                    return null;
+                }
+                return {
+                    test_config_id: Number(form.test_config_id),
+                    section_id: Number(form.section_id),
+                    question_text: form.question_text,
+                    question_type: questionType,
+                    points,
+                    options: [],
+                    correct_indices: [],
+                    accepted_answers: acceptedAnswers,
+                };
+            }
+
+            const cleanedOptions = questionType === "true_false"
+                ? ["True", "False"]
+                : form.options.map((item) => String(item).trim());
             if (cleanedOptions.length < 2) {
                 this.error = "At least 2 options are required.";
                 return null;
             }
-            if (!form.question_text.trim() || cleanedOptions.some((item) => !item)) {
-                this.error = "Question text and all options are required.";
+            if (cleanedOptions.some((item) => !item)) {
+                this.error = "All options are required.";
                 return null;
             }
             const uniqueOptionsCount = new Set(cleanedOptions.map((item) => item.toLowerCase())).size;
@@ -595,12 +1304,124 @@ createApp({
                 this.error = "Select at least one correct answer.";
                 return null;
             }
+            if ((questionType === "one_answer" || questionType === "true_false") && selectedCorrect.length !== 1) {
+                this.error = "This question type needs exactly one correct answer.";
+                return null;
+            }
+            if (questionType === "multiple_choice" && selectedCorrect.length < 2) {
+                this.error = "Multiple choice needs at least two correct answers.";
+                return null;
+            }
             return {
                 test_config_id: Number(form.test_config_id),
+                section_id: Number(form.section_id),
                 question_text: form.question_text,
+                question_type: questionType,
+                points,
                 options: cleanedOptions,
                 correct_indices: selectedCorrect,
+                accepted_answers: [],
             };
+        },
+        async saveAdminSection() {
+            this.clearNotices();
+            const form = this.admin.sectionForm;
+            const testId = Number(form.test_config_id) || Number(this.activeAdminTestConfig?.id) || 0;
+            const payload = {
+                title: String(form.title || "").trim(),
+                questions_per_attempt: Number(form.questions_per_attempt) || 0,
+                shuffle_questions: Boolean(form.shuffle_questions),
+                position: Number(form.position) || 1,
+            };
+            if (!testId) {
+                this.error = "Select a test before adding a section.";
+                return;
+            }
+            if (!payload.title) {
+                this.error = "Section title is required.";
+                return;
+            }
+            this.busy = true;
+            try {
+                if (this.admin.sectionModalMode === "edit" && form.id) {
+                    await this.request("PATCH", `/webapi/admin/test-sections/${form.id}`, payload);
+                    this.success = "Section updated.";
+                } else {
+                    await this.request("POST", `/webapi/admin/test-configs/${testId}/sections`, payload);
+                    this.success = "Section added.";
+                }
+                await this.loadAdmin();
+                this.closeSectionModal();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async deleteAdminSection() {
+            const sectionId = Number(this.admin.sectionForm.id) || 0;
+            if (!sectionId) return;
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("DELETE", `/webapi/admin/test-sections/${sectionId}`);
+                this.success = "Section deleted.";
+                this.closeSectionModal();
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async submitBatchQuestionUpdate() {
+            this.clearNotices();
+            const questionIds = this.admin.selectedQuestionIds.map((item) => Number(item)).filter(Boolean);
+            if (!questionIds.length) return;
+            const payload = { question_ids: questionIds };
+            const targetSection = Number(this.admin.batchForm.section_id) || 0;
+            const pointsText = String(this.admin.batchForm.points ?? "").trim();
+            if (targetSection) payload.section_id = targetSection;
+            if (pointsText) {
+                const points = Number(pointsText);
+                if (!Number.isInteger(points) || points < 1 || points > 100) {
+                    this.error = "Batch score must be a whole number from 1 to 100.";
+                    return;
+                }
+                payload.points = points;
+            }
+            if (!payload.section_id && !payload.points) {
+                this.error = "Choose at least one batch change.";
+                return;
+            }
+            this.busy = true;
+            try {
+                await this.request("PATCH", "/webapi/admin/questions/batch", payload);
+                this.success = "Selected questions updated.";
+                this.closeBatchModal();
+                this.clearSelectedQuestions();
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async deleteSelectedQuestions() {
+            const questionIds = this.admin.selectedQuestionIds.map((item) => Number(item)).filter(Boolean);
+            if (!questionIds.length) return;
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("POST", "/webapi/admin/questions/batch-delete", { question_ids: questionIds });
+                this.success = "Selected questions deleted.";
+                this.clearSelectedQuestions();
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
         },
         async submitAdminQuestion() {
             this.clearNotices();
@@ -610,9 +1431,13 @@ createApp({
             try {
                 if (this.admin.questionModalMode === "edit" && this.admin.questionForm.id) {
                     await this.request("PATCH", `/webapi/admin/questions/${this.admin.questionForm.id}`, {
+                        section_id: payload.section_id,
                         question_text: payload.question_text,
+                        question_type: payload.question_type,
+                        points: payload.points,
                         options: payload.options,
                         correct_indices: payload.correct_indices,
+                        accepted_answers: payload.accepted_answers,
                     });
                     this.success = "Question updated.";
                 } else {
@@ -634,6 +1459,7 @@ createApp({
             try {
                 await this.request("DELETE", `/webapi/admin/questions/${this.admin.questionForm.id}`);
                 this.success = "Question deleted.";
+                this.toggleQuestionSelection(this.admin.questionForm.id, false);
                 await this.loadAdmin();
                 this.closeQuestionModal();
             } catch (error) {
@@ -667,12 +1493,14 @@ createApp({
             this.busy = true;
             try {
                 await this.request("DELETE", `/webapi/admin/users/${target.id}`);
-                this.success = "User deleted.";
                 this.admin.selectedUserStats = null;
+                this.admin.selectedUserAttemptId = 0;
+                this.closeUserModal();
                 await this.loadAdmin();
-                if (this.admin.userFormMode === "update" && this.activeAdminUser) {
+                if (this.activeAdminUser) {
                     await this.selectAdminUser(this.activeAdminUser.id);
                 }
+                this.success = "User deleted.";
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -686,6 +1514,11 @@ createApp({
                 this.error = "Topic and level are required.";
                 return;
             }
+            const penaltyLimit = Number(form.max_cheat_violations) || 3;
+            if (!Number.isInteger(penaltyLimit) || penaltyLimit < 1 || penaltyLimit > 20) {
+                this.error = "Penalty violations must be a whole number from 1 to 20.";
+                return;
+            }
             this.busy = true;
             try {
                 if (this.admin.testFormMode === "update" && form.id) {
@@ -694,6 +1527,9 @@ createApp({
                         level_name: form.level_name,
                         duration_minutes: Number(form.duration_minutes),
                         passing_percent: Number(form.passing_percent),
+                        questions_per_attempt: Number(form.questions_per_attempt) || 0,
+                        shuffle_options: Boolean(form.shuffle_options),
+                        max_cheat_violations: penaltyLimit,
                         is_active: Boolean(form.is_active),
                     });
                     this.success = "Test updated.";
@@ -706,6 +1542,9 @@ createApp({
                         level_name: form.level_name,
                         duration_minutes: Number(form.duration_minutes),
                         passing_percent: Number(form.passing_percent),
+                        questions_per_attempt: Number(form.questions_per_attempt) || 0,
+                        shuffle_options: Boolean(form.shuffle_options),
+                        max_cheat_violations: penaltyLimit,
                         is_active: Boolean(form.is_active),
                     });
                     this.success = "Test created.";
@@ -720,7 +1559,8 @@ createApp({
                         );
                     if (fresh) {
                         this.prepareEditTest(fresh);
-                        this.setQuestionTarget(fresh.id);
+                        const firstSection = (this.admin.sections || []).find((item) => Number(item.test_config_id) === Number(fresh.id));
+                        this.setQuestionTarget(fresh.id, firstSection?.id || 0);
                     } else {
                         this.admin.testFormMode = "create";
                         this.resetAdminTestForm();
@@ -779,8 +1619,14 @@ createApp({
             }
         },
         async setView(view, fromPopState = false) {
+            this.closeProfileMenu();
             if (view === "admin" && !this.isAdmin) {
                 this.error = "Admin access required.";
+                return;
+            }
+            if (this.testSession.active && view !== "test") {
+                await this.reportTestViolation("attempted_navigation");
+                window.history.pushState({}, "", "/test");
                 return;
             }
             this.view = view;
@@ -791,6 +1637,15 @@ createApp({
         },
         async loadForCurrentView() {
             if (!this.authenticated) return;
+            if (this.view === "test") {
+                if (!this.testSession.active && !this.testSession.result && !this.testSession.test) {
+                    this.view = "dashboard";
+                    window.history.replaceState({}, "", "/dashboard");
+                    await this.loadDashboard();
+                    this.error = "Start a test from the dashboard.";
+                }
+                return;
+            }
             if (this.view === "profile") {
                 await this.loadProfile();
                 return;
@@ -824,6 +1679,7 @@ createApp({
             }
         },
         async logout() {
+            this.closeProfileMenu();
             this.clearNotices();
             try {
                 await this.request("POST", "/webapi/logout", {});
@@ -833,6 +1689,7 @@ createApp({
             this.authenticated = false;
             this.me = null;
             this.view = "dashboard";
+            this.resetTestSession();
             this.dashboard.social_dashboard.tests = [];
             window.history.replaceState({}, "", "/");
         },
@@ -917,10 +1774,19 @@ createApp({
             try {
                 const data = await this.request("GET", "/webapi/admin/overview");
                 this.admin.users = data.users || [];
+                this.admin.sections = (data.sections || []).map((item) => ({
+                    ...item,
+                    questions_per_attempt: Number(item.questions_per_attempt) || 0,
+                    shuffle_questions: Boolean(item.shuffle_questions),
+                    position: Number(item.position) || 1,
+                }));
                 this.admin.questions = data.questions || [];
                 this.admin.test_configs = (data.test_configs || []).map((item) => ({
                     ...item,
                     duration_minutes: Math.max(1, Math.floor(Number(item.duration_seconds || 0) / 60)),
+                    questions_per_attempt: Number(item.questions_per_attempt) || 0,
+                    shuffle_options: Boolean(item.shuffle_options),
+                    max_cheat_violations: Number(item.max_cheat_violations) || 3,
                 }));
                 if (!["tests", "users"].includes(this.admin.activeTab)) {
                     this.admin.activeTab = "tests";
@@ -933,6 +1799,8 @@ createApp({
                 if (!availableQuestionConfigIds.has(Number(this.admin.questionForm.test_config_id))) {
                     this.admin.questionForm.test_config_id = this.admin.test_configs.length ? this.admin.test_configs[0].id : 0;
                 }
+                const activeQuestionIds = new Set(this.admin.questions.map((item) => Number(item.id)));
+                this.admin.selectedQuestionIds = this.admin.selectedQuestionIds.filter((item) => activeQuestionIds.has(Number(item)));
                 if (this.admin.testFormMode === "update") {
                     const fresh = this.admin.test_configs.find((item) => item.id === this.admin.testForm.id);
                     if (fresh) {
@@ -946,6 +1814,17 @@ createApp({
                 if (!availableUserIds.has(Number(this.admin.selectedUserId))) {
                     this.admin.selectedUserId = this.admin.users.length ? this.admin.users[0].id : 0;
                     this.admin.selectedUserStats = null;
+                    this.admin.selectedUserAttemptId = 0;
+                }
+                if (
+                    this.admin.selectedUserStats &&
+                    Number(this.admin.selectedUserStats.user?.id) !== Number(this.admin.selectedUserId)
+                ) {
+                    this.admin.selectedUserStats = null;
+                    this.admin.selectedUserAttemptId = 0;
+                }
+                if (this.admin.activeTab === "users" && this.admin.selectedUserId && !this.admin.selectedUserStats) {
+                    await this.selectUser({ silent: true });
                 }
             } catch (error) {
                 this.error = error.message;
@@ -962,8 +1841,7 @@ createApp({
             }
             this.busy = true;
             try {
-                await this.request("POST", "/webapi/admin/users", form);
-                this.success = "User created successfully.";
+                const created = await this.request("POST", "/webapi/admin/users", form);
                 this.admin.createUser = {
                     username: "",
                     email: "",
@@ -972,22 +1850,35 @@ createApp({
                     credits: 0,
                 };
                 await this.loadAdmin();
+                const createdId = Number(created?.id || 0);
+                if (createdId) {
+                    this.admin.selectedUserId = createdId;
+                    await this.selectUser({ silent: true });
+                }
+                this.closeUserModal();
+                this.success = "User created successfully.";
             } catch (error) {
                 this.error = error.message;
             } finally {
                 this.busy = false;
             }
         },
-        async selectUser() {
+        async selectUser(options = {}) {
             if (!this.admin.selectedUserId) {
                 this.admin.selectedUserStats = null;
+                this.admin.selectedUserAttemptId = 0;
                 return;
             }
-            this.clearNotices();
+            if (!options.silent) this.clearNotices();
             this.busy = true;
             try {
                 const data = await this.request("GET", `/webapi/admin/users/${this.admin.selectedUserId}/stats`);
                 this.admin.selectedUserStats = data;
+                const attempts = data.attempts || [];
+                const selectedAttemptId = Number(this.admin.selectedUserAttemptId);
+                if (selectedAttemptId && !attempts.some((item) => Number(item.id) === selectedAttemptId)) {
+                    this.admin.selectedUserAttemptId = 0;
+                }
                 this.admin.editUser = {
                     username: data.user.username,
                     email: data.user.email,
@@ -1015,9 +1906,10 @@ createApp({
                 }
                 if (!payload.password) delete payload.password;
                 await this.request("PATCH", `/webapi/admin/users/${this.admin.selectedUserId}`, payload);
-                this.success = "User updated.";
                 await this.loadAdmin();
-                await this.selectUser();
+                await this.selectUser({ silent: true });
+                this.closeUserModal();
+                this.success = "User updated.";
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -1032,9 +1924,9 @@ createApp({
                 await this.request("PATCH", `/webapi/admin/users/${this.admin.selectedUserId}/credits`, {
                     credits_to_add: Number(this.admin.editUser.credits_to_add),
                 });
-                this.success = "Credits added.";
                 await this.loadAdmin();
-                await this.selectUser();
+                await this.selectUser({ silent: true });
+                this.success = "Credits added.";
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -1044,9 +1936,31 @@ createApp({
     },
     async mounted() {
         window.addEventListener("popstate", async () => {
+            if (this.testSession.active && !this.testSession.result) {
+                await this.reportTestViolation("browser_navigation");
+                window.history.pushState({}, "", "/test");
+                return;
+            }
             const target = this.pathToView(window.location.pathname);
             await this.setView(target, true);
         });
+        document.addEventListener("visibilitychange", this.handleTestVisibilityChange);
+        window.addEventListener("blur", this.handleTestWindowBlur);
+        window.addEventListener("pagehide", this.handleTestPageHide);
+        document.addEventListener("contextmenu", this.handleBlockedTestAction);
+        document.addEventListener("copy", this.handleBlockedTestAction);
+        document.addEventListener("paste", this.handleBlockedTestAction);
+        document.addEventListener("keydown", this.handleTestKeydown, true);
         await this.bootstrap();
+    },
+    beforeUnmount() {
+        this.clearTestTimer();
+        document.removeEventListener("visibilitychange", this.handleTestVisibilityChange);
+        window.removeEventListener("blur", this.handleTestWindowBlur);
+        window.removeEventListener("pagehide", this.handleTestPageHide);
+        document.removeEventListener("contextmenu", this.handleBlockedTestAction);
+        document.removeEventListener("copy", this.handleBlockedTestAction);
+        document.removeEventListener("paste", this.handleBlockedTestAction);
+        document.removeEventListener("keydown", this.handleTestKeydown, true);
     },
 }).mount("#app");

@@ -1,4 +1,5 @@
 import datetime as dt
+import math
 import sys
 from pathlib import Path
 
@@ -8,14 +9,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from platform_api import (
     Attempt,
     AttemptStatus,
-    Base,
     Question,
+    QuestionType,
     SessionLocal,
     TestComment,
     TestConfig,
+    TestSection,
     User,
     build_question_payload,
-    engine,
+    initialize_database,
 )
 
 
@@ -78,19 +80,60 @@ ATTEMPT_USERS = ["Aaron", "Nathan", "Tom", "Sam", "Eric"]
 
 
 def seed_questions(config: TestConfig, topic: str) -> None:
+    core_section = TestSection(
+        title="Core Knowledge",
+        position=1,
+        questions_per_attempt=2,
+        shuffle_questions=True,
+    )
+    scenario_section = TestSection(
+        title="Scenario Review",
+        position=2,
+        questions_per_attempt=2,
+        shuffle_questions=True,
+    )
+    config.sections.extend([core_section, scenario_section])
     for index, (question_text, correct_answer) in enumerate(QUESTION_BANK[topic], start=1):
-        options = [correct_answer] + DISTRACTORS[:3]
+        base_text = f"{config.topic_name} {config.level_name}: {question_text}"
+        if index == 2:
+            options = [correct_answer, "Follow documented company procedure"] + DISTRACTORS[:2]
+            question_type = QuestionType.MULTIPLE_CHOICE
+            correct_indices = [0, 1]
+            accepted_answers = []
+            points = 2
+        elif index == 3:
+            options = ["True", "False"]
+            question_type = QuestionType.TRUE_FALSE
+            correct_indices = [0]
+            accepted_answers = []
+            points = 1
+            base_text = f"{config.topic_name} {config.level_name}: True or false: {correct_answer}."
+        elif index == 4:
+            options = []
+            question_type = QuestionType.OPEN_QUESTION
+            correct_indices = []
+            accepted_answers = [correct_answer]
+            points = 2
+        else:
+            options = [correct_answer] + DISTRACTORS[:3]
+            question_type = QuestionType.ONE_ANSWER
+            correct_indices = [0]
+            accepted_answers = []
+            points = 1
         config.questions.append(
             Question(
-                question_text=f"{config.topic_name} {config.level_name}: {question_text}",
-                options_json=build_question_payload(options, [0]),
-                correct_index=0,
+                section=core_section if index <= 3 else scenario_section,
+                question_text=base_text,
+                options_json=build_question_payload(options, correct_indices, accepted_answers),
+                correct_index=correct_indices[0] if correct_indices else 0,
+                question_type=question_type.value,
+                points=points,
             )
         )
 
 
 def main() -> None:
-    Base.metadata.create_all(bind=engine)
+    initialize_database()
     db = SessionLocal()
     try:
         seeded_configs = db.query(TestConfig).filter(TestConfig.topic_name.in_(TOPICS.keys())).all()
@@ -101,6 +144,9 @@ def main() -> None:
             )
             db.query(Attempt).filter(Attempt.test_config_id.in_(seeded_config_ids)).delete(synchronize_session=False)
             db.query(Question).filter(Question.test_config_id.in_(seeded_config_ids)).delete(synchronize_session=False)
+            db.query(TestSection).filter(TestSection.test_config_id.in_(seeded_config_ids)).delete(
+                synchronize_session=False
+            )
             db.query(TestConfig).filter(TestConfig.id.in_(seeded_config_ids)).delete(synchronize_session=False)
             db.flush()
 
@@ -117,6 +163,9 @@ def main() -> None:
                     level_name=f"Test {level_index}: {level_name}",
                     duration_seconds=900,
                     passing_percent=80.0,
+                    questions_per_attempt=4,
+                    shuffle_options=True,
+                    max_cheat_violations=3,
                     is_active=True,
                 )
                 seed_questions(config, topic)
@@ -128,12 +177,15 @@ def main() -> None:
         now = dt.datetime.now(dt.UTC).replace(microsecond=0, tzinfo=None)
         attempt_count = 0
         for config_index, config in enumerate(created_configs):
+            attempt_questions = list(config.questions)[: int(config.questions_per_attempt or len(config.questions))]
+            max_score = sum(max(int(question.points or 1), 1) for question in attempt_questions)
+            passing_score = math.ceil(max_score * config.passing_percent / 100)
             for plan_index, username in enumerate(ATTEMPT_USERS):
                 passed = (config_index + plan_index) % 5 in {0, 2, 4}
-                score = 5 if passed and (config_index + plan_index) % 2 == 0 else 4 if passed else 3 if plan_index % 2 else 2
+                score = max_score if passed and (config_index + plan_index) % 2 == 0 else passing_score if passed else passing_score - 1 if plan_index % 2 else passing_score - 2
                 started_at = now - dt.timedelta(days=config_index, hours=plan_index + 1)
                 ended_at = started_at + dt.timedelta(minutes=12 + plan_index)
-                total_questions = len(config.questions)
+                total_questions = len(attempt_questions)
                 db.add(
                     Attempt(
                         user_id=users[username].id,
@@ -143,6 +195,7 @@ def main() -> None:
                         ended_at=ended_at,
                         score=score,
                         total_questions=total_questions,
+                        max_score=max_score,
                         passed=passed,
                     )
                 )

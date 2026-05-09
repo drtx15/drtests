@@ -83,7 +83,7 @@ class PlatformAPIClient:
     def start_test(self, test_config_id: int):
         return self._request("POST", f"/tests/start/{test_config_id}")
 
-    def submit_test(self, attempt_id: int, answers: dict[int, int]):
+    def submit_test(self, attempt_id: int, answers: dict[int, int | list[int] | str]):
         return self._request("POST", f"/tests/submit/{attempt_id}", json={"answers": answers})
 
     def admin_users(self):
@@ -135,8 +135,11 @@ class PlatformAPIClient:
         self,
         test_config_id: int,
         question_text: str,
+        question_type: str,
+        points: int,
         options: list[str],
-        correct_index: int,
+        correct_indices: list[int],
+        accepted_answers: list[str],
     ):
         return self._request(
             "POST",
@@ -144,8 +147,11 @@ class PlatformAPIClient:
             json={
                 "test_config_id": test_config_id,
                 "question_text": question_text,
+                "question_type": question_type,
+                "points": points,
                 "options": options,
-                "correct_index": correct_index,
+                "correct_indices": correct_indices,
+                "accepted_answers": accepted_answers,
             },
         )
 
@@ -160,7 +166,7 @@ class TestWindow:
         self.remaining_seconds = int(start_payload["duration_seconds"])
         self.passing_percent = float(start_payload["passing_percent"])
         self.current_index = 0
-        self.answers: dict[int, int] = {}
+        self.answers: dict[int, int | list[int] | str] = {}
         self.timer_job = None
         self.submitted = False
 
@@ -182,11 +188,10 @@ class TestWindow:
         self.question_label.pack(anchor="w", pady=(6, 8))
 
         self.selected_option = tk.IntVar(value=-1)
-        self.option_buttons = []
-        for idx in range(4):
-            button = ttk.Radiobutton(main, text="", variable=self.selected_option, value=idx)
-            button.pack(anchor="w", pady=4)
-            self.option_buttons.append(button)
+        self.multi_option_vars: list[tk.IntVar] = []
+        self.open_answer = tk.StringVar(value="")
+        self.option_frame = ttk.Frame(main)
+        self.option_frame.pack(fill="x", pady=(0, 4))
 
         self.warning_label = ttk.Label(main, text="", foreground="darkred")
         self.warning_label.pack(anchor="w", pady=(8, 0))
@@ -219,19 +224,67 @@ class TestWindow:
     def _render_question(self):
         question = self._question()
         question_id = int(question["id"])
+        question_type = question.get("question_type", "one_answer")
+        points = int(question.get("points") or 1)
         self.meta_label.config(
-            text=f"Question {self.current_index + 1}/{len(self.questions)} | Pass threshold: {self.passing_percent:.2f}%"
+            text=(
+                f"Question {self.current_index + 1}/{len(self.questions)} | "
+                f"{question_type.replace('_', ' ').title()} | {points} point{'s' if points != 1 else ''} | "
+                f"Pass threshold: {self.passing_percent:.2f}%"
+            )
         )
         self.question_label.config(text=question["question_text"])
-        for idx, option_text in enumerate(question["options"]):
-            self.option_buttons[idx].config(text=option_text)
-        self.selected_option.set(self.answers.get(question_id, -1))
+        for child in self.option_frame.winfo_children():
+            child.destroy()
+
+        if question_type == "open_question":
+            previous = self.answers.get(question_id, "")
+            self.open_answer.set(previous if isinstance(previous, str) else "")
+            ttk.Entry(self.option_frame, textvariable=self.open_answer).pack(fill="x", pady=4)
+        elif question_type == "multiple_choice":
+            previous = self.answers.get(question_id, [])
+            selected = set(previous if isinstance(previous, list) else [])
+            self.multi_option_vars = []
+            for idx, option_text in enumerate(question.get("options", [])):
+                option_var = tk.IntVar(value=1 if idx in selected else 0)
+                ttk.Checkbutton(self.option_frame, text=option_text, variable=option_var).pack(anchor="w", pady=4)
+                self.multi_option_vars.append(option_var)
+        else:
+            previous = self.answers.get(question_id, -1)
+            self.selected_option.set(previous if isinstance(previous, int) else -1)
+            for idx, option_text in enumerate(question.get("options", [])):
+                ttk.Radiobutton(self.option_frame, text=option_text, variable=self.selected_option, value=idx).pack(
+                    anchor="w",
+                    pady=4,
+                )
         self.prev_button.config(state="normal" if self.current_index > 0 else "disabled")
         self.next_button.config(state="normal" if self.current_index < len(self.questions) - 1 else "disabled")
 
     def _save_current_answer(self):
+        question = self._question()
+        question_id = int(question["id"])
+        question_type = question.get("question_type", "one_answer")
+        if question_type == "open_question":
+            answer = self.open_answer.get().strip()
+            if answer:
+                self.answers[question_id] = answer
+                self.warning_label.config(text="")
+            else:
+                self.answers.pop(question_id, None)
+                self.warning_label.config(text="No answer entered for current question.")
+            return
+
+        if question_type == "multiple_choice":
+            selected_indices = [idx for idx, option_var in enumerate(self.multi_option_vars) if option_var.get()]
+            if selected_indices:
+                self.answers[question_id] = selected_indices
+                self.warning_label.config(text="")
+            else:
+                self.answers.pop(question_id, None)
+                self.warning_label.config(text="No option selected for current question.")
+            return
+
         selected = self.selected_option.get()
-        question_id = int(self._question()["id"])
         if selected >= 0:
             self.answers[question_id] = selected
             self.warning_label.config(text="")
@@ -288,11 +341,12 @@ class TestWindow:
             return
 
         status = "PASSED" if result["passed"] else "FAILED"
+        max_score = result.get("max_score", result["total_questions"])
         messagebox.showinfo(
             "Test complete",
             (
                 f"Result: {status}\n"
-                f"Score: {result['score']}/{result['total_questions']}\n"
+                f"Score: {result['score']}/{max_score}\n"
                 f"Success: {result['success_percent']:.2f}%\n"
                 f"Remaining credits: {result['remaining_credits']}"
             ),
@@ -479,21 +533,29 @@ class DesktopPlatformApp(tk.Tk):
         question_frame = ttk.LabelFrame(forms, text="Add Question", padding=10)
         question_frame.pack(fill="both", expand=True)
         self.question_config_id = ttk.Entry(question_frame)
-        self.question_text = tk.Text(question_frame, height=4)
-        self.question_opts = [ttk.Entry(question_frame) for _ in range(4)]
-        self.question_correct = ttk.Combobox(
+        self.question_type = ttk.Combobox(
             question_frame,
             state="readonly",
-            values=["0", "1", "2", "3"],
-            width=10,
+            values=["one_answer", "multiple_choice", "true_false", "open_question"],
         )
-        self.question_correct.set("0")
+        self.question_type.set("one_answer")
+        self.question_points = ttk.Entry(question_frame)
+        self.question_points.insert(0, "1")
+        self.question_text = tk.Text(question_frame, height=4)
+        self.question_opts = [ttk.Entry(question_frame) for _ in range(4)]
+        self.question_correct = ttk.Entry(question_frame)
+        self.question_correct.insert(0, "0")
+        self.question_open_answers = tk.Text(question_frame, height=3)
         self._pack_labeled(question_frame, "Test Config ID", self.question_config_id)
+        self._pack_labeled(question_frame, "Section", self.question_type)
+        self._pack_labeled(question_frame, "Score", self.question_points)
         ttk.Label(question_frame, text="Question Text").pack(anchor="w")
         self.question_text.pack(fill="x", pady=(2, 8))
         for idx, entry in enumerate(self.question_opts, start=1):
             self._pack_labeled(question_frame, f"Option {idx}", entry)
-        self._pack_labeled(question_frame, "Correct option index", self.question_correct)
+        self._pack_labeled(question_frame, "Correct option index(es)", self.question_correct)
+        ttk.Label(question_frame, text="Accepted open answers").pack(anchor="w")
+        self.question_open_answers.pack(fill="x", pady=(2, 8))
         ttk.Button(question_frame, text="Add Question", command=self._admin_add_question).pack(
             fill="x",
             pady=(8, 0),
@@ -726,28 +788,94 @@ class DesktopPlatformApp(tk.Tk):
     def _admin_add_question(self):
         config_id_raw = self.question_config_id.get().strip()
         question_text = self.question_text.get("1.0", tk.END).strip()
-        options = [entry.get().strip() for entry in self.question_opts]
+        question_type = self.question_type.get().strip() or "one_answer"
+        points_raw = self.question_points.get().strip()
+        raw_options = [entry.get().strip() for entry in self.question_opts]
         correct_raw = self.question_correct.get().strip()
         try:
             config_id = int(config_id_raw)
-            correct_index = int(correct_raw)
-            if correct_index < 0 or correct_index > 3:
+            points = int(points_raw)
+            if points < 1 or points > 100:
                 raise ValueError
         except ValueError:
-            messagebox.showerror("Validation", "Config ID and correct index are invalid.", parent=self)
+            messagebox.showerror("Validation", "Config ID and score are invalid.", parent=self)
             return
-        if not question_text or any(not option for option in options):
-            messagebox.showerror("Validation", "Question text and all options are required.", parent=self)
+        if not question_text:
+            messagebox.showerror("Validation", "Question text is required.", parent=self)
             return
+
+        options: list[str]
+        correct_indices: list[int]
+        accepted_answers: list[str]
+        if question_type == "open_question":
+            options = []
+            correct_indices = []
+            accepted_answers = [
+                line.strip()
+                for line in self.question_open_answers.get("1.0", tk.END).splitlines()
+                if line.strip()
+            ]
+            if not accepted_answers:
+                messagebox.showerror("Validation", "Open questions need at least one accepted answer.", parent=self)
+                return
+        elif question_type == "true_false":
+            options = ["True", "False"]
+            accepted_answers = []
+            try:
+                correct_index = int(correct_raw)
+                if correct_index not in {0, 1}:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Validation", "True/false correct index must be 0 or 1.", parent=self)
+                return
+            correct_indices = [correct_index]
+        else:
+            options = raw_options
+            accepted_answers = []
+            if any(not option for option in options):
+                messagebox.showerror("Validation", "All options are required.", parent=self)
+                return
+            try:
+                correct_indices = sorted(
+                    {
+                        int(item)
+                        for item in correct_raw.replace(",", " ").split()
+                        if item.strip()
+                    }
+                )
+            except ValueError:
+                messagebox.showerror("Validation", "Correct option indexes must be numbers.", parent=self)
+                return
+            if question_type == "one_answer" and len(correct_indices) != 1:
+                messagebox.showerror("Validation", "One-answer questions need exactly one correct index.", parent=self)
+                return
+            if question_type == "multiple_choice" and len(correct_indices) < 2:
+                messagebox.showerror("Validation", "Multiple choice needs at least two correct indexes.", parent=self)
+                return
+            if any(index < 0 or index >= len(options) for index in correct_indices):
+                messagebox.showerror("Validation", "Correct option index is out of bounds.", parent=self)
+                return
         try:
-            self.api.admin_add_question(config_id, question_text, options, correct_index)
+            self.api.admin_add_question(
+                config_id,
+                question_text,
+                question_type,
+                points,
+                options,
+                correct_indices,
+                accepted_answers,
+            )
         except APIError as error:
             messagebox.showerror("Question error", str(error), parent=self)
             return
         self.question_text.delete("1.0", tk.END)
         for entry in self.question_opts:
             entry.delete(0, tk.END)
-        self.question_correct.set("0")
+        self.question_correct.delete(0, tk.END)
+        self.question_correct.insert(0, "0")
+        self.question_open_answers.delete("1.0", tk.END)
+        self.question_points.delete(0, tk.END)
+        self.question_points.insert(0, "1")
         self._refresh_admin()
         self._refresh_catalog()
         messagebox.showinfo("Success", "Question added.", parent=self)

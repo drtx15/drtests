@@ -750,6 +750,50 @@
                             type="search"
                             placeholder="Search tests"
                         >
+                        <details v-if="admin.activeTab === 'tests'" class="admin-filter-panel">
+                            <summary>
+                                <span>Advanced search</span>
+                                <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                            </summary>
+                            <div class="admin-filter-grid">
+                                <label class="admin-filter-field">
+                                    <span>Status</span>
+                                    <select v-model="admin.testFilters.status">
+                                        <option value="">Any</option>
+                                        <option value="active">Active</option>
+                                        <option value="inactive">Inactive</option>
+                                    </select>
+                                </label>
+                                <label class="admin-filter-field">
+                                    <span>Topic</span>
+                                    <select v-model="admin.testFilters.topic">
+                                        <option value="">Any</option>
+                                        <option v-for="topic in adminTestTopics" :key="topic" :value="topic">
+                                            {{ topic }}
+                                        </option>
+                                    </select>
+                                </label>
+                                <label class="admin-filter-field half-field">
+                                    <span>Min duration</span>
+                                    <input v-model.number="admin.testFilters.duration_min" type="number" min="0" step="1" placeholder="Min">
+                                </label>
+                                <label class="admin-filter-field half-field">
+                                    <span>Max duration</span>
+                                    <input v-model.number="admin.testFilters.duration_max" type="number" min="0" step="1" placeholder="Max">
+                                </label>
+                                <label class="admin-filter-field half-field">
+                                    <span>Min pass</span>
+                                    <input v-model.number="admin.testFilters.passing_min" type="number" min="0" max="100" step="1" placeholder="Min">
+                                </label>
+                                <label class="admin-filter-field half-field">
+                                    <span>Max pass</span>
+                                    <input v-model.number="admin.testFilters.passing_max" type="number" min="0" max="100" step="1" placeholder="Max">
+                                </label>
+                                <button class="btn secondary small admin-filter-reset" type="button" @click="resetAdminTestFilters">
+                                    Reset Filters
+                                </button>
+                            </div>
+                        </details>
                         <input
                             v-else
                             v-model.trim="admin.userSearchQuery"

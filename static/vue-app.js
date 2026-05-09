@@ -77,6 +77,14 @@ createApp({
                 questions: [],
                 activeTab: "tests",
                 testSearchQuery: "",
+                testFilters: {
+                    status: "",
+                    topic: "",
+                    duration_min: "",
+                    duration_max: "",
+                    passing_min: "",
+                    passing_max: "",
+                },
                 userSearchQuery: "",
                 selectedTestConfigId: 0,
                 selectedUserId: 0,
@@ -485,12 +493,35 @@ createApp({
         filteredAdminTestConfigs() {
             const items = this.admin.test_configs || [];
             const query = String(this.admin.testSearchQuery || "").trim().toLowerCase();
-            if (!query) return items;
+            const filters = this.admin.testFilters || {};
+            const status = String(filters.status || "");
+            const topicFilter = String(filters.topic || "");
+            const durationMin = Number(filters.duration_min);
+            const durationMax = Number(filters.duration_max);
+            const passingMin = Number(filters.passing_min);
+            const passingMax = Number(filters.passing_max);
             return items.filter((item) => {
                 const topic = String(item.topic_name || "").toLowerCase();
                 const level = String(item.level_name || "").toLowerCase();
-                return topic.includes(query) || level.includes(query);
+                const duration = Number(item.duration_minutes) || 0;
+                const passing = Number(item.passing_percent) || 0;
+                if (query && !topic.includes(query) && !level.includes(query)) return false;
+                if (status === "active" && !item.is_active) return false;
+                if (status === "inactive" && item.is_active) return false;
+                if (topicFilter && item.topic_name !== topicFilter) return false;
+                if (filters.duration_min !== "" && !Number.isNaN(durationMin) && duration < durationMin) return false;
+                if (filters.duration_max !== "" && !Number.isNaN(durationMax) && duration > durationMax) return false;
+                if (filters.passing_min !== "" && !Number.isNaN(passingMin) && passing < passingMin) return false;
+                if (filters.passing_max !== "" && !Number.isNaN(passingMax) && passing > passingMax) return false;
+                return true;
             });
+        },
+        adminTestTopics() {
+            const topics = new Set();
+            for (const item of this.admin.test_configs || []) {
+                if (item.topic_name) topics.add(item.topic_name);
+            }
+            return Array.from(topics).sort((a, b) => a.localeCompare(b));
         },
         filteredAdminUsers() {
             const users = this.admin.users || [];
@@ -609,6 +640,16 @@ createApp({
         async goToProfile() {
             this.closeProfileMenu();
             await this.setView("profile");
+        },
+        resetAdminTestFilters() {
+            this.admin.testFilters = {
+                status: "",
+                topic: "",
+                duration_min: "",
+                duration_max: "",
+                passing_min: "",
+                passing_max: "",
+            };
         },
         roleLabel(role) {
             return String(role || "user")

@@ -306,6 +306,11 @@ createApp({
             return this.profileResultsChronological.slice().reverse();
         },
         profileWeekSummary() {
+            const dayKey = (date) => [
+                date.getFullYear(),
+                String(date.getMonth() + 1).padStart(2, "0"),
+                String(date.getDate()).padStart(2, "0"),
+            ].join("-");
             const now = new Date();
             const currentStart = new Date(now);
             currentStart.setDate(now.getDate() - 6);
@@ -321,7 +326,7 @@ createApp({
                 if (Number.isNaN(ended.getTime())) continue;
                 if (ended >= currentStart) {
                     current.push(item);
-                    activeDays.add(ended.toISOString().slice(0, 10));
+                    activeDays.add(dayKey(ended));
                 } else if (ended >= previousStart && ended < currentStart) {
                     previous.push(item);
                 }
@@ -347,13 +352,18 @@ createApp({
             };
         },
         profileWeeklyChart() {
+            const dayKey = (date) => [
+                date.getFullYear(),
+                String(date.getMonth() + 1).padStart(2, "0"),
+                String(date.getDate()).padStart(2, "0"),
+            ].join("-");
             const now = new Date();
             const dayFormatter = new Intl.DateTimeFormat(undefined, { weekday: "short" });
             const buckets = [];
             for (let offset = 6; offset >= 0; offset -= 1) {
                 const date = new Date(now);
                 date.setDate(now.getDate() - offset);
-                const key = date.toISOString().slice(0, 10);
+                const key = dayKey(date);
                 buckets.push({
                     key,
                     label: dayFormatter.format(date),
@@ -368,7 +378,7 @@ createApp({
             const byKey = new Map(buckets.map((day) => [day.key, day]));
             for (const item of this.profileResultsChronological) {
                 if (!item?.ended_at) continue;
-                const key = new Date(item.ended_at).toISOString().slice(0, 10);
+                const key = dayKey(new Date(item.ended_at));
                 const bucket = byKey.get(key);
                 if (!bucket) continue;
                 bucket.attempts += 1;
@@ -434,9 +444,9 @@ createApp({
             }
             let cursor = 0;
             const stops = breakdown
-                .map((item) => {
+                .map((item, index) => {
                     const start = cursor;
-                    cursor += item.percent;
+                    cursor = index === breakdown.length - 1 ? 100 : cursor + (item.count / countTotal) * 100;
                     return `${item.color} ${start}% ${cursor}%`;
                 })
                 .join(", ");

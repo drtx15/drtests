@@ -1773,7 +1773,7 @@ body:has(.dashboard-main) {
 
 .profile-analytics-grid {
     display: grid;
-    grid-template-columns: minmax(280px, 0.8fr) minmax(340px, 1.2fr) minmax(280px, 0.85fr);
+    grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: 14px;
     align-items: stretch;
 }
@@ -1789,11 +1789,18 @@ body:has(.dashboard-main) {
 }
 
 .profile-trend-panel {
-    grid-column: span 2;
+    grid-column: span 8;
+}
+
+.profile-week-panel,
+.profile-outcome-panel,
+.profile-skills-panel,
+.profile-results-panel {
+    grid-column: span 4;
 }
 
 .profile-results-panel {
-    grid-column: span 2;
+    min-height: 0;
 }
 
 .profile-week-bars {
@@ -3702,12 +3709,29 @@ textarea {
         grid-template-columns: minmax(0, 1fr) 150px;
     }
 
+    .profile-identity {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .profile-score-ring {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
     .profile-week-strip {
         grid-column: 1 / -1;
+        grid-row: 2;
     }
 
     .profile-analytics-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .profile-week-panel,
+    .profile-outcome-panel,
+    .profile-skills-panel {
+        grid-column: span 1;
     }
 
     .profile-trend-panel,
@@ -4419,12 +4443,23 @@ textarea {
     }
 
     .profile-trend-panel,
+    .profile-week-panel,
+    .profile-outcome-panel,
+    .profile-skills-panel,
     .profile-results-panel {
         grid-column: auto;
     }
 
     .profile-identity {
+        grid-column: auto;
+        grid-row: auto;
         grid-template-columns: 56px minmax(0, 1fr);
+    }
+
+    .profile-score-ring,
+    .profile-week-strip {
+        grid-column: auto;
+        grid-row: auto;
     }
 
     .profile-avatar {

@@ -55,7 +55,23 @@
                             <span class="profile-nav-avatar" :style="avatarStyle(me?.username)" aria-hidden="true">
                                 {{ userInitials(me?.username) }}
                             </span>
-                            <span class="profile-nav-name">{{ me?.username }}</span>
+                            <span class="profile-nav-name">
+                                <span class="user-name-inline">
+                                    <span>{{ me?.username }}</span>
+                                    <i
+                                        v-if="userDisplayRankFor(me)"
+                                        :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(me).rank}`]"
+                                        :title="userRankTitle(me)"
+                                        :aria-label="userRankTitle(me)"
+                                    ></i>
+                                    <i
+                                        v-if="isOfficialUser(me)"
+                                        class="bi bi-patch-check user-official-icon"
+                                        title="Official account"
+                                        aria-label="Official account"
+                                    ></i>
+                                </span>
+                            </span>
                             <i class="bi bi-chevron-up profile-menu-chevron" aria-hidden="true"></i>
                         </button>
                         <div v-if="profileMenuOpen" class="profile-dropdown" role="menu">
@@ -181,12 +197,25 @@
                             <div v-else class="people-list leaderboard-list">
                                 <div v-for="(user, index) in weeklyLeaderboard" :key="user.id || user.username" class="user-row leaderboard-row">
                                     <div class="user-main">
-                                        <span class="rank-badge">{{ index + 1 }}</span>
                                         <div class="avatar avatar-sm" :style="avatarStyle(user.username)" aria-hidden="true">
                                             {{ userInitials(user.username) }}
                                         </div>
                                         <div>
-                                            <strong>{{ user.username }}</strong>
+                                            <span class="user-name-inline">
+                                                <strong>{{ user.username }}</strong>
+                                                <i
+                                                    v-if="userDisplayRankFor(user)"
+                                                    :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(user).rank}`]"
+                                                    :title="userRankTitle(user)"
+                                                    :aria-label="userRankTitle(user)"
+                                                ></i>
+                                                <i
+                                                    v-if="isOfficialUser(user)"
+                                                    class="bi bi-patch-check user-official-icon"
+                                                    title="Official account"
+                                                    aria-label="Official account"
+                                                ></i>
+                                            </span>
                                             <div class="muted small">
                                                 {{ user.tests_done }} tests | {{ Number(user.success_rate_percent).toFixed(0) }}% success
                                             </div>
@@ -313,7 +342,21 @@
                                                     </div>
                                                     <div class="comment-content">
                                                         <div class="comment-meta">
-                                                            <strong>{{ comment.username }}</strong>
+                                                            <span class="user-name-inline">
+                                                                <strong>{{ comment.username }}</strong>
+                                                                <i
+                                                                    v-if="userDisplayRankFor(comment)"
+                                                                    :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(comment).rank}`]"
+                                                                    :title="userRankTitle(comment)"
+                                                                    :aria-label="userRankTitle(comment)"
+                                                                ></i>
+                                                                <i
+                                                                    v-if="isOfficialUser(comment)"
+                                                                    class="bi bi-patch-check user-official-icon"
+                                                                    title="Official account"
+                                                                    aria-label="Official account"
+                                                                ></i>
+                                                            </span>
                                                             <span>{{ formatDate(comment.created_at) }}</span>
                                                         </div>
                                                         <p class="comment-bubble">{{ comment.content }}</p>
@@ -373,7 +416,21 @@
                                             {{ userInitials(item.username) }}
                                         </div>
                                         <div>
-                                            <strong>{{ item.username }}</strong>
+                                            <span class="user-name-inline">
+                                                <strong>{{ item.username }}</strong>
+                                                <i
+                                                    v-if="userDisplayRankFor(item)"
+                                                    :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(item).rank}`]"
+                                                    :title="userRankTitle(item)"
+                                                    :aria-label="userRankTitle(item)"
+                                                ></i>
+                                                <i
+                                                    v-if="isOfficialUser(item)"
+                                                    class="bi bi-patch-check user-official-icon"
+                                                    title="Official account"
+                                                    aria-label="Official account"
+                                                ></i>
+                                            </span>
                                             <div class="muted small">{{ item.topic_name }} - {{ item.level_name }}</div>
                                         </div>
                                         <span :class="['result-chip', resultChipClass(item)]">
@@ -589,7 +646,23 @@
                             </div>
                             <div>
                                 <span class="section-kicker">Skills profile</span>
-                                <h1>{{ profileStats.username }}</h1>
+                                <h1>
+                                    <span class="user-name-inline">
+                                        <span>{{ profileStats.username }}</span>
+                                        <i
+                                            v-if="userDisplayRankFor(profileStats)"
+                                            :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(profileStats).rank}`]"
+                                            :title="userRankTitle(profileStats)"
+                                            :aria-label="userRankTitle(profileStats)"
+                                        ></i>
+                                        <i
+                                            v-if="isOfficialUser(profileStats)"
+                                            class="bi bi-patch-check user-official-icon"
+                                            title="Official account"
+                                            aria-label="Official account"
+                                        ></i>
+                                    </span>
+                                </h1>
                                 <p>{{ profileStats.email }}</p>
                                 <div class="profile-badge-row">
                                     <span class="role-badge">{{ roleLabel(profileStats.role) }}</span>
@@ -992,7 +1065,21 @@
                                 :class="{ active: admin.selectedUserId === user.id }"
                                 @click="selectAdminUser(user.id)"
                             >
-                                <strong>{{ user.username }}</strong>
+                                <span class="user-name-inline">
+                                    <strong>{{ user.username }}</strong>
+                                    <i
+                                        v-if="userDisplayRankFor(user)"
+                                        :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(user).rank}`]"
+                                        :title="userRankTitle(user)"
+                                        :aria-label="userRankTitle(user)"
+                                    ></i>
+                                    <i
+                                        v-if="isOfficialUser(user)"
+                                        class="bi bi-patch-check user-official-icon"
+                                        title="Official account"
+                                        aria-label="Official account"
+                                    ></i>
+                                </span>
                                 <span class="small muted">{{ user.email }}</span>
                             </button>
                         </div>
@@ -1114,7 +1201,23 @@
                             <div class="section-head admin-user-head">
                                 <div>
                                     <span class="section-kicker">User Records</span>
-                                    <h2 v-if="activeAdminUser">{{ activeAdminUser.username }}</h2>
+                                    <h2 v-if="activeAdminUser">
+                                        <span class="user-name-inline">
+                                            <span>{{ activeAdminUser.username }}</span>
+                                            <i
+                                                v-if="userDisplayRankFor(activeAdminUser)"
+                                                :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(activeAdminUser).rank}`]"
+                                                :title="userRankTitle(activeAdminUser)"
+                                                :aria-label="userRankTitle(activeAdminUser)"
+                                            ></i>
+                                            <i
+                                                v-if="isOfficialUser(activeAdminUser)"
+                                                class="bi bi-patch-check user-official-icon"
+                                                title="Official account"
+                                                aria-label="Official account"
+                                            ></i>
+                                        </span>
+                                    </h2>
                                     <h2 v-else>Select a User</h2>
                                     <div v-if="admin.selectedUserStats" class="small muted">
                                         {{ admin.selectedUserStats.user.email }} |
@@ -1143,7 +1246,23 @@
                                             {{ userInitials(admin.selectedUserStats.user.username) }}
                                         </div>
                                         <div>
-                                            <h3>{{ admin.selectedUserStats.user.username }}</h3>
+                                            <h3>
+                                                <span class="user-name-inline">
+                                                    <span>{{ admin.selectedUserStats.user.username }}</span>
+                                                    <i
+                                                        v-if="userDisplayRankFor(admin.selectedUserStats.user)"
+                                                        :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(admin.selectedUserStats.user).rank}`]"
+                                                        :title="userRankTitle(admin.selectedUserStats.user)"
+                                                        :aria-label="userRankTitle(admin.selectedUserStats.user)"
+                                                    ></i>
+                                                    <i
+                                                        v-if="isOfficialUser(admin.selectedUserStats.user)"
+                                                        class="bi bi-patch-check user-official-icon"
+                                                        title="Official account"
+                                                        aria-label="Official account"
+                                                    ></i>
+                                                </span>
+                                            </h3>
                                             <p class="muted small">{{ admin.selectedUserStats.user.email }}</p>
                                         </div>
                                     </div>
@@ -1567,7 +1686,22 @@
                             <div v-else-if="admin.selectedUserStats" class="form-grid admin-user-form">
                                 <div class="admin-field readonly-field">
                                     <span>Selected User</span>
-                                    Editing #{{ admin.selectedUserStats.user.id }} {{ admin.selectedUserStats.user.username }}
+                                    <div class="user-name-inline">
+                                        <span>Editing #{{ admin.selectedUserStats.user.id }}</span>
+                                        <strong>{{ admin.selectedUserStats.user.username }}</strong>
+                                        <i
+                                            v-if="userDisplayRankFor(admin.selectedUserStats.user)"
+                                            :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(admin.selectedUserStats.user).rank}`]"
+                                            :title="userRankTitle(admin.selectedUserStats.user)"
+                                            :aria-label="userRankTitle(admin.selectedUserStats.user)"
+                                        ></i>
+                                        <i
+                                            v-if="isOfficialUser(admin.selectedUserStats.user)"
+                                            class="bi bi-patch-check user-official-icon"
+                                            title="Official account"
+                                            aria-label="Official account"
+                                        ></i>
+                                    </div>
                                 </div>
                                 <label class="admin-field">
                                     <span>Username</span>
@@ -1679,7 +1813,23 @@
                                     </thead>
                                     <tbody>
                                         <tr v-for="attempt in resultsModal.attempts" :key="attempt.attempt_id">
-                                            <td><strong>{{ attempt.username }}</strong></td>
+                                            <td>
+                                                <span class="user-name-inline">
+                                                    <strong>{{ attempt.username }}</strong>
+                                                    <i
+                                                        v-if="userDisplayRankFor(attempt)"
+                                                        :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(attempt).rank}`]"
+                                                        :title="userRankTitle(attempt)"
+                                                        :aria-label="userRankTitle(attempt)"
+                                                    ></i>
+                                                    <i
+                                                        v-if="isOfficialUser(attempt)"
+                                                        class="bi bi-patch-check user-official-icon"
+                                                        title="Official account"
+                                                        aria-label="Official account"
+                                                    ></i>
+                                                </span>
+                                            </td>
                                             <td>{{ scoreLabel(attempt) }} ({{ Number(attempt.success_percent).toFixed(2) }}%)</td>
                                             <td>
                                                 <span :class="['result-chip', resultChipClass(attempt)]">

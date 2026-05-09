@@ -184,6 +184,7 @@ createApp({
                 const current = grouped.get(key) || {
                     id: result.user_id,
                     username: result.username,
+                    role: result.role || "user",
                     tests_done: 0,
                     passed_tests: 0,
                     success_total: 0,
@@ -197,6 +198,7 @@ createApp({
             const weekly = Array.from(grouped.values()).map((user) => ({
                 id: user.id,
                 username: user.username,
+                role: user.role || "user",
                 tests_done: user.tests_done,
                 success_rate_percent: user.tests_done ? (user.passed_tests / user.tests_done) * 100 : 0,
                 average_score_percent: user.tests_done ? user.success_total / user.tests_done : 0,
@@ -218,6 +220,20 @@ createApp({
                     return String(a.username || "").localeCompare(String(b.username || ""));
                 })
                 .slice(0, 5);
+        },
+        topUserRankMap() {
+            const byId = {};
+            const byUsername = {};
+            this.weeklyLeaderboard.slice(0, 3).forEach((user, index) => {
+                const rank = index + 1;
+                const label = ["Gold", "Silver", "Bronze"][index] || "Ranked";
+                const item = { rank, label };
+                const id = Number(user.id);
+                if (Number.isFinite(id) && id > 0) byId[id] = item;
+                const username = String(user.username || "").trim().toLowerCase();
+                if (username) byUsername[username] = item;
+            });
+            return { byId, byUsername };
         },
         filteredTests() {
             const tests = this.dashboard?.social_dashboard?.tests || [];
@@ -967,6 +983,34 @@ createApp({
                 `Average score: ${day.avgScore}%`,
                 `Passed / failed / disqualified: ${day.passed} / ${day.failed} / ${day.disqualified}`,
             ].join("\n");
+        },
+        userRankFor(user) {
+            const source = user || {};
+            const id = Number(source.id ?? source.user_id);
+            if (Number.isFinite(id) && id > 0 && this.topUserRankMap.byId[id]) {
+                return this.topUserRankMap.byId[id];
+            }
+            const username = String(source.username || source || "").trim().toLowerCase();
+            return username ? this.topUserRankMap.byUsername[username] || null : null;
+        },
+        userRankTitle(user) {
+            const rank = this.userRankFor(user);
+            return rank ? `${rank.label} weekly performance status` : "";
+        },
+        userDisplayRankFor(user) {
+            return this.isOfficialUser(user) ? null : this.userRankFor(user);
+        },
+        isOfficialUser(user) {
+            const source = user || {};
+            let role = String(source.role || "").toLowerCase();
+            const sourceId = Number(source.id ?? source.user_id);
+            const meId = Number(this.me?.id);
+            const username = String(source.username || source || "").trim().toLowerCase();
+            const meUsername = String(this.me?.username || "").trim().toLowerCase();
+            if (!role && ((Number.isFinite(sourceId) && sourceId === meId) || (username && username === meUsername))) {
+                role = String(this.me?.role || "").toLowerCase();
+            }
+            return role === "admin" || role === "super_admin";
         },
         userInitials(username) {
             const text = String(username || "").trim();

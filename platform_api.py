@@ -660,6 +660,7 @@ class SocialCommentOut(BaseModel):
     test_config_id: int
     user_id: int
     username: str
+    role: UserRole
     content: str
     created_at: dt.datetime
 
@@ -667,6 +668,7 @@ class SocialCommentOut(BaseModel):
 class SocialActiveUserOut(BaseModel):
     id: int
     username: str
+    role: UserRole
     tests_done: int
     success_rate_percent: float
     follower_count: int
@@ -676,6 +678,7 @@ class SocialResultOut(BaseModel):
     attempt_id: int
     user_id: int
     username: str
+    role: UserRole
     topic_name: str
     level_name: str
     passing_percent: float
@@ -811,12 +814,13 @@ def build_user_admin_stats(db: Session, user: User) -> UserAdminStatsOut:
     )
 
 
-def serialize_social_comment(comment: TestComment, username: str) -> SocialCommentOut:
+def serialize_social_comment(comment: TestComment, user: User | None) -> SocialCommentOut:
     return SocialCommentOut(
         id=comment.id,
         test_config_id=comment.test_config_id,
         user_id=comment.user_id,
-        username=username,
+        username=user.username if user else "unknown",
+        role=UserRole(user.role) if user else UserRole.USER,
         content=comment.content,
         created_at=comment.created_at,
     )
@@ -867,6 +871,7 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
                 attempt_id=attempt.id,
                 user_id=user.id,
                 username=user.username,
+                role=UserRole(user.role),
                 topic_name=config.topic_name,
                 level_name=config.level_name,
                 passing_percent=config.passing_percent,
@@ -933,6 +938,7 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
                 SocialActiveUserOut(
                     id=user.id,
                     username=user.username,
+                    role=UserRole(user.role),
                     tests_done=tests_done,
                     success_rate_percent=round(success_rate, 2),
                     follower_count=follower_counts.get(user.id, 0),
@@ -1945,6 +1951,7 @@ def social_test_results(
                 attempt_id=attempt.id,
                 user_id=user.id,
                 username=user.username,
+                role=UserRole(user.role),
                 test_config_id=config.id,
                 topic_name=config.topic_name,
                 level_name=config.level_name,
@@ -1975,8 +1982,8 @@ def social_list_comments(
         return []
     user_ids = {item.user_id for item in comments}
     users = db.scalars(select(User).where(User.id.in_(user_ids))).all()
-    username_map = {item.id: item.username for item in users}
-    return [serialize_social_comment(item, username_map.get(item.user_id, "unknown")) for item in comments]
+    user_map = {item.id: item for item in users}
+    return [serialize_social_comment(item, user_map.get(item.user_id)) for item in comments]
 
 
 @app.post("/social/tests/{test_config_id}/comments", response_model=SocialCommentOut)
@@ -2000,7 +2007,7 @@ def social_add_comment(
     db.add(comment)
     db.commit()
     db.refresh(comment)
-    return serialize_social_comment(comment, current_user.username)
+    return serialize_social_comment(comment, current_user)
 
 
 @app.post("/social/follow/{target_user_id}")

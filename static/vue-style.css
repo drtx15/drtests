@@ -22,6 +22,19 @@
     --warn: #875a1f;
     --warn-soft: #fff6e5;
     --warn-border: #ead3a5;
+    --official: #2477c3;
+    --rank-one: #8a5b00;
+    --rank-one-soft: #f7d777;
+    --rank-one-border: #c99424;
+    --rank-one-ink: #352100;
+    --rank-two: #53606f;
+    --rank-two-soft: #d8e0e8;
+    --rank-two-border: #9ba7b5;
+    --rank-two-ink: #202832;
+    --rank-three: #855033;
+    --rank-three-soft: #ddb295;
+    --rank-three-border: #aa6d48;
+    --rank-three-ink: #321c10;
     --focus-ring: rgba(40, 86, 106, 0.16);
     --overlay: rgba(21, 27, 34, 0.54);
     --shadow-soft: 0 2px 8px rgba(16, 24, 34, 0.08);
@@ -62,6 +75,19 @@
     --warn: #e5bb76;
     --warn-soft: #332817;
     --warn-border: #65502a;
+    --official: #58a6ff;
+    --rank-one: #f4c35c;
+    --rank-one-soft: #6b5016;
+    --rank-one-border: #b9902b;
+    --rank-one-ink: #fff3c4;
+    --rank-two: #c2cad3;
+    --rank-two-soft: #515b65;
+    --rank-two-border: #87919b;
+    --rank-two-ink: #f1f5f9;
+    --rank-three: #d59a73;
+    --rank-three-soft: #714632;
+    --rank-three-border: #a56c4e;
+    --rank-three-ink: #ffe6d6;
     --focus-ring: rgba(127, 169, 187, 0.22);
     --overlay: rgba(6, 9, 12, 0.68);
     --shadow-soft: 0 2px 8px rgba(0, 0, 0, 0.28);
@@ -1183,7 +1209,7 @@ textarea:focus {
 .feed-head {
     min-width: 0;
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 8px;
     align-items: center;
 }
@@ -1198,16 +1224,224 @@ textarea:focus {
     align-items: center;
 }
 
-.rank-badge {
-    width: 24px;
-    height: 24px;
+.user-name-inline {
+    min-width: 0;
+    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    vertical-align: middle;
+}
+
+.user-name-inline > strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.profile-nav-name .user-name-inline > span:first-child,
+.profile-identity h1 .user-name-inline > span:first-child,
+.admin-user-head h2 .user-name-inline > span:first-child,
+.admin-user-card h3 .user-name-inline > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.user-official-icon,
+.user-rank-icon {
+    --user-status-glow: currentColor;
+    --user-status-body: color-mix(in srgb, var(--user-status-glow) 34%, transparent);
+    --user-status-edge: color-mix(in srgb, var(--user-status-glow) 56%, transparent);
+    --user-status-prism: color-mix(in srgb, #ffffff 84%, var(--user-status-glow));
+    --user-status-glint: color-mix(in srgb, #ffffff 92%, var(--user-status-glow));
+    flex: 0 0 auto;
+    position: relative;
     display: inline-grid;
     place-items: center;
-    border-radius: 6px;
-    background: var(--surface-strong);
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 700;
+    width: auto;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    font-size: 14px;
+    line-height: 1;
+    overflow: visible;
+    isolation: isolate;
+    animation: userStatusGlow 5.6s ease-in-out 700ms infinite;
+}
+
+.user-official-icon::before,
+.user-rank-icon::before,
+.user-official-icon::after,
+.user-rank-icon::after {
+    grid-area: 1 / 1;
+    display: block;
+    background:
+        radial-gradient(circle at 18% 16%, var(--user-status-glint) 0 9%, transparent 23%),
+        radial-gradient(circle at 84% 78%, var(--user-status-edge) 0 12%, transparent 32%),
+        linear-gradient(
+            135deg,
+            var(--user-status-body) 0%,
+            var(--user-status-edge) 22%,
+            var(--user-status-prism) 45%,
+            color-mix(in srgb, var(--user-status-glow) 46%, transparent) 62%,
+            var(--user-status-body) 100%
+        );
+    background-size:
+        180% 180%,
+        165% 165%,
+        220% 220%;
+    background-position:
+        18% 18%,
+        82% 80%,
+        12% 48%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: userStatusLiquidShift 7.2s ease-in-out infinite;
+}
+
+.user-official-icon::before,
+.user-rank-icon::before {
+    position: relative;
+    z-index: 1;
+    filter:
+        drop-shadow(0 0 1px color-mix(in srgb, #ffffff 28%, transparent))
+        drop-shadow(0 0 3px color-mix(in srgb, var(--user-status-glow) 26%, transparent));
+}
+
+.user-official-icon::after,
+.user-rank-icon::after {
+    position: relative;
+    z-index: 0;
+    opacity: 0.76;
+    transform: scale(1.08);
+    filter:
+        blur(2.4px)
+        saturate(1.45);
+    pointer-events: none;
+}
+
+.user-official-icon::after {
+    content: "\F4B6";
+    font-family: "bootstrap-icons";
+    font-style: normal;
+    font-weight: 400;
+    font-variant: normal;
+    line-height: 1;
+    text-transform: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+.user-rank-icon::after {
+    content: "\F154";
+    font-family: "bootstrap-icons";
+    font-style: normal;
+    font-weight: 400;
+    font-variant: normal;
+    line-height: 1;
+    text-transform: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+.user-official-icon {
+    --user-status-glow: var(--official);
+    --user-status-body: color-mix(in srgb, var(--official) 40%, transparent);
+    --user-status-edge: color-mix(in srgb, var(--official) 64%, transparent);
+    --user-status-prism: color-mix(in srgb, #ffffff 88%, var(--official));
+    --user-status-glint: color-mix(in srgb, #ffffff 94%, var(--official));
+    color: var(--official);
+    animation: userOfficialGlassGlow 6.2s ease-in-out 700ms infinite;
+}
+
+.user-official-icon::before,
+.user-official-icon::after {
+    animation-duration: 6.4s;
+}
+
+.user-rank-icon.rank-1 {
+    --user-status-glow: var(--rank-one);
+    --user-status-body: color-mix(in srgb, var(--rank-one) 40%, transparent);
+    --user-status-edge: color-mix(in srgb, var(--rank-one) 64%, transparent);
+    --user-status-prism: color-mix(in srgb, #ffffff 82%, var(--rank-one));
+    --user-status-glint: color-mix(in srgb, #ffffff 90%, var(--rank-one));
+    color: var(--rank-one);
+}
+
+.user-rank-icon.rank-2 {
+    --user-status-glow: var(--rank-two);
+    --user-status-body: color-mix(in srgb, var(--rank-two) 42%, transparent);
+    --user-status-edge: color-mix(in srgb, var(--rank-two) 66%, transparent);
+    --user-status-prism: color-mix(in srgb, #ffffff 84%, var(--rank-two));
+    --user-status-glint: color-mix(in srgb, #ffffff 92%, var(--rank-two));
+    color: var(--rank-two);
+}
+
+.user-rank-icon.rank-3 {
+    --user-status-glow: var(--rank-three);
+    --user-status-body: color-mix(in srgb, var(--rank-three) 40%, transparent);
+    --user-status-edge: color-mix(in srgb, var(--rank-three) 64%, transparent);
+    --user-status-prism: color-mix(in srgb, #ffffff 82%, var(--rank-three));
+    --user-status-glint: color-mix(in srgb, #ffffff 90%, var(--rank-three));
+    color: var(--rank-three);
+}
+
+h1 .user-official-icon,
+h2 .user-official-icon,
+h3 .user-official-icon,
+h1 .user-rank-icon,
+h2 .user-rank-icon,
+h3 .user-rank-icon {
+    font-size: 15px;
+}
+
+@keyframes userStatusGlow {
+    0%,
+    100% {
+        filter:
+            brightness(1.08)
+            saturate(1.18);
+    }
+    50% {
+        filter:
+            brightness(1.3)
+            saturate(1.5);
+    }
+}
+
+@keyframes userOfficialGlassGlow {
+    0%,
+    100% {
+        filter:
+            brightness(1.12)
+            saturate(1.24);
+    }
+    50% {
+        filter:
+            brightness(1.36)
+            saturate(1.58);
+    }
+}
+
+@keyframes userStatusLiquidShift {
+    0%,
+    100% {
+        background-position:
+            18% 18%,
+            82% 80%,
+            10% 48%;
+    }
+    50% {
+        background-position:
+            30% 26%,
+            70% 72%,
+            90% 52%;
+    }
 }
 
 @keyframes dashboardPageEnter {
@@ -1253,6 +1487,12 @@ textarea:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .user-official-icon,
+    .user-official-icon::before,
+    .user-official-icon::after,
+    .user-rank-icon,
+    .user-rank-icon::before,
+    .user-rank-icon::after,
     .dashboard-view,
     .dashboard-view *,
     .dashboard-view *::before,

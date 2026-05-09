@@ -22,7 +22,7 @@ This project is a desktop testing system built with Python and Tkinter.
   - Question order is shuffled every session
   - Answer options are shuffled every session
 
-## Run
+## Run the desktop SQLite app
 
 1. Install Python 3.10+.
 2. Run:
@@ -37,6 +37,75 @@ python app.py
 - Password: `admin123`
 
 The database file `testing_app.db` is created automatically on first run.
+
+## Local Platform Setup With PostgreSQL
+
+Use this path for the shared FastAPI backend, website UI, and desktop client.
+
+### Prerequisites
+
+- Python 3.10+
+- Docker Desktop with Docker Compose
+
+### One-time setup
+
+```powershell
+.\scripts\setup-local.ps1
+```
+
+If PowerShell blocks local scripts on your machine, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-local.ps1
+```
+
+This creates `.venv`, copies `.env.example` to `.env` if needed, installs Python dependencies, and starts:
+
+- PostgreSQL on `localhost:5432`
+- Adminer on `http://127.0.0.1:8081`
+
+The default local database URL is:
+
+```text
+postgresql+psycopg://tester:tester_password@localhost:5432/tester?sslmode=disable
+```
+
+### Run the API
+
+```powershell
+.\scripts\run-api.ps1
+```
+
+If scripts are blocked:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run-api.ps1
+```
+
+Open:
+
+- API docs: `http://127.0.0.1:8000/docs`
+- Health check: `http://127.0.0.1:8000/health`
+
+### Run the web UI
+
+In a second terminal:
+
+```powershell
+.\scripts\run-web.ps1
+```
+
+If scripts are blocked:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run-web.ps1
+```
+
+Open: `http://127.0.0.1:8080`
+
+### First-time platform account
+
+Create the first super admin once with `POST /auth/bootstrap-super-admin` in the API docs. After that, use `POST /auth/login`, then create admins/users and test content from the admin endpoints or web UI.
 
 ## New: Internet-Hosted Platform Backend
 
@@ -59,7 +128,7 @@ To support shared credentials between website + desktop app, web-based admin pan
   - passed/failed count
   - success rate percent
 
-### Run the backend
+### Run the backend manually
 
 1. Install dependencies:
 
@@ -67,11 +136,15 @@ To support shared credentials between website + desktop app, web-based admin pan
 pip install -r platform_requirements.txt
 ```
 
-2. (Optional but recommended) configure environment variables:
+2. (Optional but recommended) configure environment variables or copy `.env.example` to `.env`:
 
 - `DATABASE_URL` (example: PostgreSQL URL in production)
 - `JWT_SECRET`
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER`
+
+For local Docker PostgreSQL, use:
+
+- `postgresql+psycopg://tester:tester_password@localhost:5432/tester?sslmode=disable`
 
 For PostgreSQL on Render/Supabase, use a URL like:
 
@@ -109,9 +182,6 @@ This repository now includes both updated client UIs connected to the same backe
 ### Run website UI
 
 ```powershell
-# Optional: point UI to your deployed backend
-$env:PLATFORM_API_URL="https://your-api-domain"
-
 uvicorn web_platform:app --host 0.0.0.0 --port 8080 --reload
 ```
 
@@ -120,8 +190,5 @@ Open: `http://localhost:8080`
 ### Run updated desktop UI
 
 ```powershell
-# Optional: point desktop to your deployed backend
-$env:PLATFORM_API_URL="https://your-api-domain"
-
 python desktop_client.py
 ```

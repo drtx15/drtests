@@ -14,9 +14,17 @@ createApp({
                 username: "",
                 password: "",
             },
+            testSearchQuery: "",
+            selectedTopicFilter: "",
             userSearchQuery: "",
             commentDrafts: {},
             commentVisibleCounts: {},
+            resultsModal: {
+                open: false,
+                loading: false,
+                test: null,
+                attempts: [],
+            },
             dashboard: {
                 profile: {
                     user: { credits: 0 },
@@ -105,6 +113,96 @@ createApp({
             const query = this.userSearchQuery.trim().toLowerCase();
             if (!query) return users;
             return users.filter((user) => String(user.username || "").toLowerCase().includes(query));
+        },
+        filteredTests() {
+            const tests = this.dashboard?.social_dashboard?.tests || [];
+            const query = this.testSearchQuery.trim().toLowerCase();
+            return tests.filter((test) => {
+                if (this.selectedTopicFilter && test.topic_name !== this.selectedTopicFilter) return false;
+                const title = `${test.topic_name || ""} ${test.level_name || ""}`.toLowerCase();
+                return !query || title.includes(query);
+            });
+        },
+        availableTopics() {
+            const topics = new Set();
+            for (const test of this.dashboard?.social_dashboard?.tests || []) {
+                if (test.topic_name) topics.add(test.topic_name);
+            }
+            return Array.from(topics).sort((a, b) => a.localeCompare(b));
+        },
+        userResults() {
+            const results = this.dashboard?.social_dashboard?.recent_results || [];
+            const userId = Number(this.me?.id || 0);
+            return results.filter((item) => Number(item.user_id) === userId);
+        },
+        dashboardStats() {
+            const profile = this.dashboard?.profile || {};
+            const user = profile.user || {};
+            const testsDone = Number(profile.tests_done) || 0;
+            const successRate = Number(profile.success_rate_percent) || 0;
+            const passed = Number(profile.passed_tests) || Math.round((testsDone * successRate) / 100);
+            const failed = Number(profile.failed_tests) || Math.max(testsDone - passed, 0);
+            const activeTests = this.dashboard?.social_dashboard?.tests?.length || 0;
+            const credits = Number(user.credits) || 0;
+            return {
+                testsDone,
+                successRate,
+                passed,
+                failed,
+                activeTests,
+                credits,
+            };
+        },
+        profileStats() {
+            const profile = this.profile?.profile || {};
+            const user = profile.user || {};
+            return {
+                username: user.username || "",
+                email: user.email || "",
+                role: user.role || "user",
+                credits: Number(user.credits) || 0,
+                testsDone: Number(profile.tests_done) || 0,
+                passed: Number(profile.passed_tests) || 0,
+                failed: Number(profile.failed_tests) || 0,
+                successRate: Number(profile.success_rate_percent) || 0,
+            };
+        },
+        profileTopicStats() {
+            const byTopic = new Map();
+            for (const result of this.profile?.my_results || []) {
+                const topic = result.topic_name || "General";
+                if (!byTopic.has(topic)) {
+                    byTopic.set(topic, { topic, attempts: 0, passed: 0, failed: 0, best: 0 });
+                }
+                const item = byTopic.get(topic);
+                const score = Number(result.success_percent) || 0;
+                item.attempts += 1;
+                item.best = Math.max(item.best, Math.round(score));
+                if (result.passed) item.passed += 1;
+                else item.failed += 1;
+            }
+            return Array.from(byTopic.values())
+                .map((item) => ({
+                    ...item,
+                    passRate: item.attempts ? Math.round((item.passed / item.attempts) * 100) : 0,
+                }))
+                .sort((a, b) => b.attempts - a.attempts || a.topic.localeCompare(b.topic));
+        },
+        resultsModalPassRate() {
+            const attempts = this.resultsModal.attempts || [];
+            if (!attempts.length) return "0.00";
+            const passed = attempts.filter((item) => item.passed).length;
+            return ((passed / attempts.length) * 100).toFixed(2);
+        },
+        resultsModalBestScore() {
+            const attempts = this.resultsModal.attempts || [];
+            if (!attempts.length) return "-";
+            const best = attempts.reduce((winner, item) => {
+                const winnerTotal = Math.max(Number(winner.total_questions) || 0, 1);
+                const itemTotal = Math.max(Number(item.total_questions) || 0, 1);
+                return Number(item.score) / itemTotal > Number(winner.score) / winnerTotal ? item : winner;
+            }, attempts[0]);
+            return `${best.score}/${best.total_questions}`;
         },
         adminTestSubmitLabel() {
             return this.admin.testFormMode === "update" ? "Update Test" : "Create Test";
@@ -208,6 +306,11 @@ createApp({
                 background: `linear-gradient(135deg, hsl(${hue} 70% 56%), hsl(${nextHue} 70% 44%))`,
             };
         },
+        roleLabel(role) {
+            return String(role || "user")
+                .replace(/_/g, " ")
+                .replace(/\b\w/g, (letter) => letter.toUpperCase());
+        },
         commentVisibleCount(testId) {
             return this.commentVisibleCounts[testId] || 2;
         },
@@ -224,6 +327,42 @@ createApp({
             const comments = this.dashboard.comments_by_test[testId] || [];
             const current = this.commentVisibleCount(testId);
             this.commentVisibleCounts[testId] = Math.min(comments.length, current + 2);
+        },
+        commentCount(testId) {
+            return (this.dashboard.comments_by_test[testId] || []).length;
+        },
+        lastCommentLabel(testId) {
+            const comments = this.dashboard.comments_by_test[testId] || [];
+            if (!comments.length) return "No comments yet";
+            return `Last comment ${this.formatDate(comments[0].created_at)}`;
+        },
+        async openResults(test) {
+            this.clearNotices();
+            this.resultsModal = {
+                open: true,
+                loading: true,
+                test,
+                attempts: [],
+            };
+            this.busy = true;
+            try {
+                const attempts = await this.request("GET", `/webapi/tests/${test.id}/results`);
+                this.resultsModal.attempts = attempts || [];
+            } catch (error) {
+                this.error = error.message;
+                this.resultsModal.open = false;
+            } finally {
+                this.resultsModal.loading = false;
+                this.busy = false;
+            }
+        },
+        closeResults() {
+            this.resultsModal = {
+                open: false,
+                loading: false,
+                test: null,
+                attempts: [],
+            };
         },
         selectAdminTest(testConfigId) {
             this.admin.selectedTestConfigId = Number(testConfigId) || 0;

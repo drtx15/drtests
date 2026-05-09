@@ -2,6 +2,7 @@ import os
 from typing import Any
 
 import requests
+from env_loader import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -9,7 +10,10 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 
-API_BASE_URL = os.getenv("PLATFORM_API_URL", "https://tester-pykb.onrender.com").rstrip("/")
+load_dotenv()
+
+
+API_BASE_URL = os.getenv("PLATFORM_API_URL", "http://127.0.0.1:8000").rstrip("/")
 COOKIE_NAME = "platform_token"
 
 app = FastAPI(title="Testing Platform Web UI (Vue)", version="2.0.0")
@@ -251,6 +255,12 @@ def webapi_comment(request: Request, test_config_id: int, payload: dict[str, Any
     if not content:
         raise HTTPException(status_code=400, detail="Comment cannot be empty.")
     return api_request(token, "POST", f"/social/tests/{test_config_id}/comments", json={"content": content})
+
+
+@app.get("/webapi/tests/{test_config_id}/results")
+def webapi_test_results(request: Request, test_config_id: int):
+    token = require_token(request)
+    return api_request(token, "GET", f"/social/tests/{test_config_id}/results")
 
 
 @app.post("/webapi/community/follow/{target_user_id}")

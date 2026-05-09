@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: tester-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tester}
+      POSTGRES_USER: ${POSTGRES_USER:-tester}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tester_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tester} -d ${POSTGRES_DB:-tester}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  adminer:
+    image: adminer:latest
+    container_name: tester-adminer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${ADMINER_PORT:-8081}:8080"
+
+volumes:
+  postgres_data:

@@ -10,11 +10,15 @@ from typing import Annotated
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import jwt
+from env_loader import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, delete, func, select
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, delete, func, or_, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+
+load_dotenv()
 
 
 def normalize_database_url(url: str) -> str:
@@ -443,6 +447,10 @@ class SocialResultOut(BaseModel):
     ended_at: dt.datetime | None
 
 
+class TestResultHistoryOut(SocialResultOut):
+    test_config_id: int
+
+
 class SocialDashboardOut(BaseModel):
     tests: list[TestConfigOut]
     active_users: list[SocialActiveUserOut]
@@ -748,7 +756,15 @@ def bootstrap_super_admin(payload: BootstrapSuperAdminIn, db: Annotated[Session,
 @app.post("/auth/login", response_model=TokenOut)
 def login(form_data: Annotated[OAuth2PasswordRequestForm, Depends()], db: Annotated[Session, Depends(get_db)]):
     login_value = form_data.username.strip()
-    user = db.scalar(select(User).where((User.username == login_value) | (User.email == login_value)))
+    login_value_lower = login_value.lower()
+    user = db.scalar(
+        select(User).where(
+            or_(
+                func.lower(User.username) == login_value_lower,
+                func.lower(User.email) == login_value_lower,
+            )
+        )
+    )
     if user is None or not verify_password(form_data.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid username/email or password.")
     if not user.is_active:
@@ -1277,6 +1293,50 @@ def social_dashboard(
     db: Annotated[Session, Depends(get_db)],
 ):
     return build_social_dashboard(db, current_user)
+
+
+@app.get("/social/tests/{test_config_id}/results", response_model=list[TestResultHistoryOut])
+def social_test_results(
+    test_config_id: int,
+    _: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    config = db.get(TestConfig, test_config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Test config not found.")
+
+    attempts = db.scalars(
+        select(Attempt)
+        .where(Attempt.test_config_id == test_config_id, Attempt.status != AttemptStatus.IN_PROGRESS.value)
+        .order_by(Attempt.ended_at.desc(), Attempt.id.desc())
+    ).all()
+    user_ids = {item.user_id for item in attempts}
+    users = db.scalars(select(User).where(User.id.in_(user_ids))).all() if user_ids else []
+    user_map = {item.id: item for item in users}
+
+    results = []
+    for attempt in attempts:
+        user = user_map.get(attempt.user_id)
+        if user is None:
+            continue
+        total = max(attempt.total_questions, 1)
+        success_percent = (attempt.score / total) * 100
+        results.append(
+            TestResultHistoryOut(
+                attempt_id=attempt.id,
+                user_id=user.id,
+                username=user.username,
+                test_config_id=config.id,
+                topic_name=config.topic_name,
+                level_name=config.level_name,
+                score=attempt.score,
+                total_questions=attempt.total_questions,
+                passed=attempt.passed,
+                success_percent=round(success_percent, 2),
+                ended_at=attempt.ended_at,
+            )
+        )
+    return results
 
 
 @app.get("/social/comments", response_model=list[SocialCommentOut])

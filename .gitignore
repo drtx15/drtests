@@ -1,0 +1,46 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments and local dependency installs
+.venv/
+venv/
+env/
+ENV/
+local_packages/
+
+# Build and packaging output
+build/
+dist/
+*.egg-info/
+
+# Local app/runtime state
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.sqlite-journal
+
+# Temporary files and installer caches
+tmp/
+.tmp/
+pip_cache/
+*.log
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Standalone UI mockups
+option1-ui.html

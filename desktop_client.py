@@ -4,8 +4,13 @@ from tkinter import messagebox, ttk
 
 import requests
 
+from env_loader import load_dotenv
 
-API_BASE_URL = os.getenv("PLATFORM_API_URL", "https://tester-pykb.onrender.com/").rstrip("/")
+
+load_dotenv()
+
+
+API_BASE_URL = os.getenv("PLATFORM_API_URL", "http://127.0.0.1:8000").rstrip("/")
 
 
 class APIError(Exception):

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Testing Platform</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link rel="stylesheet" href="/static/vue-style.css">
     <script>window.PLATFORM_API_URL = {{ api_base_url|tojson }};</script>
 </head>
@@ -34,7 +34,7 @@
             </div>
         </header>
 
-        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin }]">
+        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'dashboard-main': authenticated && view==='dashboard' }]">
             <div v-if="booting" class="state-card">Loading...</div>
 
             <section v-else-if="!authenticated" class="auth-wrap">
@@ -53,195 +53,339 @@
                 <div v-if="success" class="alert success">{{ success }}</div>
                 <div v-if="error" class="alert error">{{ error }}</div>
 
-                <section v-if="view==='dashboard'" class="dashboard-grid">
-                    <div class="main-col">
-                        <article class="panel available-tests-panel">
-                            <h2>Available Tests</h2>
-                            <div v-if="!dashboard.social_dashboard.tests.length" class="empty">No active tests found.</div>
-                            <div
-                                v-for="test in dashboard.social_dashboard.tests"
-                                :key="test.id"
-                                class="test-card"
-                            >
-                                <div class="test-top">
-                                    <div>
-                                        <h3 class="test-title">{{ test.topic_name }} - {{ test.level_name }}</h3>
-                                        <div class="test-meta">
-                                            <span class="meta-chip meta-time">Time {{ Math.floor(test.duration_seconds / 60) }} min</span>
-                                            <span class="meta-chip meta-pass">Pass {{ Number(test.passing_percent).toFixed(2) }}%</span>
-                                            <span class="meta-chip meta-questions">
-                                                {{ test.question_count }} {{ test.question_count === 1 ? 'question' : 'questions' }}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="comment-section">
-                                    <div class="comment-form">
-                                        <textarea
-                                            v-model="commentDrafts[test.id]"
-                                            rows="2"
-                                            placeholder="Share feedback or tips for this test..."
-                                        ></textarea>
-                                        <button
-                                            class="btn primary small comment-submit icon-btn"
-                                            @click="postComment(test.id)"
-                                            :disabled="busy"
-                                            aria-label="Post comment"
-                                            title="Post comment"
-                                        >
-                                            <i class="bi bi-send icon" aria-hidden="true"></i>
-                                        </button>
-                                    </div>
-
-                                    <div class="comment-thread">
-                                        <div class="comment-list">
-                                            <div
-                                                v-for="comment in visibleComments(test.id)"
-                                                :key="comment.id"
-                                                :class="['comment-item', { mine: comment.username === me?.username }]"
-                                            >
-                                                <div class="avatar" :style="avatarStyle(comment.username)" aria-hidden="true">
-                                                    {{ userInitials(comment.username) }}
-                                                </div>
-                                                <div class="comment-content">
-                                                    <div class="comment-meta">
-                                                        <strong>{{ comment.username }}</strong>
-                                                        <span>{{ formatDate(comment.created_at) }}</span>
-                                                    </div>
-                                                    <p class="comment-bubble">{{ comment.content }}</p>
-                                                </div>
-                                            </div>
-                                            <div v-if="!(dashboard.comments_by_test[test.id] || []).length" class="empty small">
-                                                No comments yet.
-                                            </div>
-                                        </div>
-                                        <div v-if="hasMoreComments(test.id)" class="comment-more-wrap">
-                                            <a
-                                                class="comment-more-text"
-                                                href="#"
-                                                @click.prevent="showMoreComments(test.id)"
-                                                aria-label="Show more comments"
-                                                title="Show more comments"
-                                            >
-                                                Show more
-                                            </a>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </article>
-                    </div>
-
-                    <aside class="side-col">
-                        <article class="panel">
-                            <h2>Your Snapshot</h2>
-                            <div class="quick-stats">
-                                <div><span>Credits</span><strong>{{ dashboard.profile.user.credits }}</strong></div>
-                                <div><span>Tests</span><strong>{{ dashboard.profile.tests_done }}</strong></div>
-                                <div><span>Success</span><strong>{{ Number(dashboard.profile.success_rate_percent).toFixed(2) }}%</strong></div>
-                            </div>
-                        </article>
-
-                        <article class="panel">
-                            <h2>Recent Results Feed</h2>
-                            <div v-if="!dashboard.social_dashboard.recent_results.length" class="empty">No results yet.</div>
-                            <div v-else class="feed-scroll">
-                                <div v-for="item in dashboard.social_dashboard.recent_results" :key="item.attempt_id" class="feed-row">
-                                    <div class="feed-head">
-                                        <div class="avatar avatar-sm" :style="avatarStyle(item.username)" aria-hidden="true">
-                                            {{ userInitials(item.username) }}
-                                        </div>
-                                        <div>
-                                            <strong>{{ item.username }}</strong> completed
-                                            <strong>{{ item.topic_name }} - {{ item.level_name }}</strong>
-                                        </div>
-                                    </div>
-                                    <div class="muted small feed-meta">
-                                        {{ item.score }}/{{ item.total_questions }} ({{ Number(item.success_percent).toFixed(2) }}%)
-                                        - <span :class="item.passed ? 'ok' : 'bad'">{{ item.passed ? 'Passed' : 'Failed' }}</span>
-                                        - {{ formatDate(item.ended_at) }}
-                                    </div>
-                                </div>
-                            </div>
-                        </article>
-
-                        <article class="panel">
+                <section v-if="view==='dashboard'" class="dashboard-view">
+                    <div class="dashboard-grid">
+                    <aside class="left-col">
+                        <article class="panel filter-panel">
                             <div class="section-head">
-                                <h2>Active Users</h2>
+                                <h2>Filters</h2>
+                                <span class="small muted">{{ filteredTests.length }}</span>
+                            </div>
+                            <input
+                                v-model.trim="testSearchQuery"
+                                class="test-search"
+                                type="search"
+                                placeholder="Search tests"
+                                aria-label="Search tests"
+                            >
+                            <div class="topic-filter-list" aria-label="Filter tests by topic">
+                                <button
+                                    class="topic-filter-btn"
+                                    :class="{ active: selectedTopicFilter === '' }"
+                                    type="button"
+                                    @click="selectedTopicFilter = ''"
+                                >
+                                    All
+                                </button>
+                                <button
+                                    v-for="topic in availableTopics"
+                                    :key="topic"
+                                    class="topic-filter-btn"
+                                    :class="{ active: selectedTopicFilter === topic }"
+                                    type="button"
+                                    @click="selectedTopicFilter = topic"
+                                >
+                                    {{ topic }}
+                                </button>
+                            </div>
+                        </article>
+
+                        <article class="panel users-panel">
+                            <div class="section-head">
+                                <h2>People</h2>
                                 <input
                                     v-model.trim="userSearchQuery"
                                     class="user-search"
                                     type="search"
-                                    placeholder="Search username"
+                                    placeholder="Search"
                                     aria-label="Search active users by username"
                                 >
                             </div>
                             <div v-if="!dashboard.social_dashboard.active_users.length" class="empty">No active users.</div>
                             <div v-else-if="!filteredActiveUsers.length" class="empty">No users match your search.</div>
-                            <div v-for="user in filteredActiveUsers" :key="user.id" class="user-row">
-                                <div class="user-main">
-                                    <div class="avatar avatar-sm" :style="avatarStyle(user.username)" aria-hidden="true">
-                                        {{ userInitials(user.username) }}
-                                    </div>
-                                    <div>
-                                        <strong>{{ user.username }}</strong>
-                                        <div class="muted small">
-                                            Tests {{ user.tests_done }} | Success {{ Number(user.success_rate_percent).toFixed(2) }}%
+                            <div v-else class="people-list">
+                                <div v-for="user in filteredActiveUsers" :key="user.id" class="user-row">
+                                    <div class="user-main">
+                                        <div class="avatar avatar-sm" :style="avatarStyle(user.username)" aria-hidden="true">
+                                            {{ userInitials(user.username) }}
+                                        </div>
+                                        <div>
+                                            <strong>{{ user.username }}</strong>
+                                            <div class="muted small">
+                                                Tests {{ user.tests_done }} | Success {{ Number(user.success_rate_percent).toFixed(2) }}%
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                                <div class="user-actions">
-                                    <button
-                                        v-if="user.id !== me.id && dashboard.social_dashboard.following_user_ids.includes(user.id)"
-                                        class="btn secondary small icon-btn user-action-btn"
-                                        @click="toggleFollow(user.id, true)"
-                                        aria-label="Unfollow user"
-                                        title="Unfollow"
-                                    >
-                                        <i class="bi bi-person-dash-fill icon" aria-hidden="true"></i>
-                                    </button>
-                                    <button
-                                        v-else-if="user.id !== me.id"
-                                        class="btn primary small icon-btn user-action-btn"
-                                        @click="toggleFollow(user.id, false)"
-                                        aria-label="Follow user"
-                                        title="Follow"
-                                    >
-                                        <i class="bi bi-person-plus-fill icon" aria-hidden="true"></i>
-                                    </button>
-                                    <span v-else class="you-badge">You</span>
+                                    <div class="user-actions">
+                                        <button
+                                            v-if="user.id !== me.id && dashboard.social_dashboard.following_user_ids.includes(user.id)"
+                                            class="btn secondary small icon-btn user-action-btn"
+                                            @click="toggleFollow(user.id, true)"
+                                            aria-label="Unfollow user"
+                                            title="Unfollow"
+                                        >
+                                            <i class="bi bi-person-dash-fill icon" aria-hidden="true"></i>
+                                        </button>
+                                        <button
+                                            v-else-if="user.id !== me.id"
+                                            class="btn primary small icon-btn user-action-btn"
+                                            @click="toggleFollow(user.id, false)"
+                                            aria-label="Follow user"
+                                            title="Follow"
+                                        >
+                                            <i class="bi bi-person-plus-fill icon" aria-hidden="true"></i>
+                                        </button>
+                                        <span v-else class="you-badge">You</span>
+                                    </div>
                                 </div>
                             </div>
                         </article>
                     </aside>
+
+                    <div class="main-col">
+                        <article class="panel available-tests-panel">
+                            <div v-if="!dashboard.social_dashboard.tests.length" class="empty">No active tests found.</div>
+                            <div v-else-if="!filteredTests.length" class="empty">No tests match your search.</div>
+                            <div
+                                v-for="test in filteredTests"
+                                :key="test.id"
+                                class="test-card"
+                            >
+                                <div class="test-top">
+                                    <div class="assessment-card-main">
+                                        <div class="assessment-icon" :data-topic="test.topic_name" aria-hidden="true">
+                                            <i class="bi bi-journal-check icon"></i>
+                                        </div>
+                                        <div>
+                                            <div class="test-title-row">
+                                                <span class="topic-badge" :data-topic="test.topic_name">{{ test.topic_name }}</span>
+                                                <span class="level-label">Active</span>
+                                            </div>
+                                            <h3 class="test-title">{{ test.level_name }}</h3>
+                                        <div class="test-meta">
+                                            <span class="meta-chip meta-time">Time {{ Math.floor(test.duration_seconds / 60) }} min</span>
+                                            <span class="meta-chip meta-pass">Pass {{ Number(test.passing_percent).toFixed(0) }}%</span>
+                                            <span class="meta-chip meta-questions">
+                                                {{ test.question_count }} {{ test.question_count === 1 ? 'question' : 'questions' }}
+                                            </span>
+                                        </div>
+                                        </div>
+                                    </div>
+                                    <div class="test-actions">
+                                        <button
+                                            class="btn secondary small test-results-btn"
+                                            type="button"
+                                            @click="openResults(test)"
+                                            :disabled="busy"
+                                            aria-label="View results"
+                                            title="View results"
+                                        >
+                                            <i class="bi bi-bar-chart-fill icon" aria-hidden="true"></i>
+                                            <span>Results</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <details class="comment-disclosure">
+                                    <summary class="comment-summary">
+                                        <span class="comment-toggle">
+                                            {{ commentCount(test.id) }} {{ commentCount(test.id) === 1 ? 'comment' : 'comments' }}
+                                            <i class="bi bi-chevron-down comment-chevron" aria-hidden="true"></i>
+                                        </span>
+                                        <span class="muted small">{{ lastCommentLabel(test.id) }}</span>
+                                    </summary>
+
+                                    <div class="comment-section">
+                                        <div class="comment-form">
+                                            <textarea
+                                                v-model="commentDrafts[test.id]"
+                                                rows="2"
+                                                placeholder="Share feedback or tips for this test..."
+                                            ></textarea>
+                                            <button
+                                                class="btn primary small comment-submit icon-btn"
+                                                @click="postComment(test.id)"
+                                                :disabled="busy"
+                                                aria-label="Post comment"
+                                                title="Post comment"
+                                            >
+                                                <i class="bi bi-send icon" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+
+                                        <div class="comment-thread">
+                                            <div class="comment-list">
+                                                <div
+                                                    v-for="comment in visibleComments(test.id)"
+                                                    :key="comment.id"
+                                                    :class="['comment-item', { mine: comment.username === me?.username }]"
+                                                >
+                                                    <div class="avatar" :style="avatarStyle(comment.username)" aria-hidden="true">
+                                                        {{ userInitials(comment.username) }}
+                                                    </div>
+                                                    <div class="comment-content">
+                                                        <div class="comment-meta">
+                                                            <strong>{{ comment.username }}</strong>
+                                                            <span>{{ formatDate(comment.created_at) }}</span>
+                                                        </div>
+                                                        <p class="comment-bubble">{{ comment.content }}</p>
+                                                    </div>
+                                                </div>
+                                                <div v-if="!(dashboard.comments_by_test[test.id] || []).length" class="empty small">
+                                                    No comments yet.
+                                                </div>
+                                            </div>
+                                            <div v-if="hasMoreComments(test.id)" class="comment-more-wrap">
+                                                <a
+                                                    class="comment-more-text"
+                                                    href="#"
+                                                    @click.prevent="showMoreComments(test.id)"
+                                                    aria-label="Show more comments"
+                                                    title="Show more comments"
+                                                >
+                                                    Show more
+                                                </a>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </details>
+                            </div>
+                        </article>
+                    </div>
+
+                    <aside class="side-col">
+                        <article class="panel performance-panel">
+                            <div class="section-head">
+                                <h2>My Performance</h2>
+                                <span class="result-chip pass">{{ dashboardStats.passed }} passed</span>
+                            </div>
+                            <div class="performance-score">
+                                <div>
+                                    <span>Current pass rate</span>
+                                    <strong>{{ Number(dashboardStats.successRate).toFixed(0) }}%</strong>
+                                </div>
+                                <div class="progress-track">
+                                    <span :style="{ width: `${Math.min(Number(dashboardStats.successRate) || 0, 100)}%` }"></span>
+                                </div>
+                            </div>
+                            <div class="quick-stats">
+                                <div><span>Credits</span><strong>{{ dashboardStats.credits }}</strong></div>
+                                <div><span>Failed</span><strong>{{ dashboardStats.failed }}</strong></div>
+                                <div><span>Available</span><strong>{{ dashboardStats.activeTests }}</strong></div>
+                            </div>
+                        </article>
+
+                        <article class="panel activity-panel">
+                            <div class="section-head">
+                                <h2>Result Feed</h2>
+                                <span class="small muted">{{ dashboard.social_dashboard.recent_results.length }}</span>
+                            </div>
+                            <div v-if="!dashboard.social_dashboard.recent_results.length" class="empty">No results yet.</div>
+                            <div v-else class="feed-scroll activity-list">
+                                <div v-for="item in dashboard.social_dashboard.recent_results" :key="item.attempt_id" class="feed-row activity-item">
+                                    <div class="feed-head">
+                                        <div class="avatar avatar-sm" :style="avatarStyle(item.username)" aria-hidden="true">
+                                            {{ userInitials(item.username) }}
+                                        </div>
+                                        <div>
+                                            <strong>{{ item.username }}</strong>
+                                            <div class="muted small">{{ item.topic_name }} - {{ item.level_name }}</div>
+                                        </div>
+                                        <span :class="['result-chip', item.passed ? 'pass' : 'fail']">
+                                            {{ item.passed ? 'Passed' : 'Failed' }}
+                                        </span>
+                                    </div>
+                                    <div class="muted small feed-meta">
+                                        {{ item.score }}/{{ item.total_questions }} ({{ Number(item.success_percent).toFixed(0) }}%) - {{ formatDate(item.ended_at) }}
+                                    </div>
+                                </div>
+                            </div>
+                        </article>
+                    </aside>
+                    </div>
                 </section>
 
-                <section v-else-if="view==='profile'" class="profile-grid">
-                    <article class="panel">
-                        <h2>My Profile</h2>
-                        <div class="profile-details">
-                            <div><span>Username</span><strong>{{ profile.profile.user.username }}</strong></div>
-                            <div><span>Email</span><strong>{{ profile.profile.user.email }}</strong></div>
-                            <div><span>Credits</span><strong>{{ profile.profile.user.credits }}</strong></div>
-                            <div><span>Tests done</span><strong>{{ profile.profile.tests_done }}</strong></div>
-                            <div><span>Passed</span><strong>{{ profile.profile.passed_tests }}</strong></div>
-                            <div><span>Failed</span><strong>{{ profile.profile.failed_tests }}</strong></div>
-                            <div><span>Success rate</span><strong>{{ Number(profile.profile.success_rate_percent).toFixed(2) }}%</strong></div>
+                <section v-else-if="view==='profile'" class="profile-page">
+                    <article class="panel profile-hero-panel">
+                        <div class="profile-identity">
+                            <div class="avatar profile-avatar" :style="avatarStyle(profileStats.username)" aria-hidden="true">
+                                {{ userInitials(profileStats.username) }}
+                            </div>
+                            <div>
+                                <span class="section-kicker">Skills profile</span>
+                                <h1>{{ profileStats.username }}</h1>
+                                <p>{{ profileStats.email }}</p>
+                                <div class="profile-badge-row">
+                                    <span class="role-badge">{{ roleLabel(profileStats.role) }}</span>
+                                    <span class="result-chip pass">{{ profileStats.passed }} passed</span>
+                                    <span class="result-chip fail">{{ profileStats.failed }} failed</span>
+                                </div>
+                            </div>
                         </div>
-                    </article>
-                    <article class="panel">
-                        <h2>My Recent Results</h2>
-                        <div v-if="!profile.my_results.length" class="empty">No recent results yet.</div>
-                        <div v-for="item in profile.my_results" :key="item.attempt_id" class="feed-row">
-                            <div><strong>{{ item.topic_name }} - {{ item.level_name }}</strong></div>
-                            <div class="muted small">
-                                {{ item.score }}/{{ item.total_questions }} ({{ Number(item.success_percent).toFixed(2) }}%)
-                                - <span :class="item.passed ? 'ok' : 'bad'">{{ item.passed ? 'Passed' : 'Failed' }}</span>
-                                - {{ formatDate(item.ended_at) }}
+                        <div class="profile-score-panel">
+                            <span>Overall pass rate</span>
+                            <strong>{{ Number(profileStats.successRate).toFixed(0) }}%</strong>
+                            <div class="progress-track">
+                                <span :style="{ width: `${Math.min(Number(profileStats.successRate) || 0, 100)}%` }"></span>
                             </div>
                         </div>
                     </article>
+
+                    <div class="profile-content-grid">
+                        <article class="panel profile-details-panel">
+                            <div class="section-head">
+                                <h2>Account</h2>
+                                <span class="small muted">Local profile</span>
+                            </div>
+                            <div class="profile-details">
+                                <div><span>Email</span><strong>{{ profileStats.email }}</strong></div>
+                                <div><span>Credits</span><strong>{{ profileStats.credits }}</strong></div>
+                                <div><span>Completed</span><strong>{{ profileStats.testsDone }}</strong></div>
+                                <div><span>Role</span><strong>{{ roleLabel(profileStats.role) }}</strong></div>
+                            </div>
+                        </article>
+
+                        <article class="panel profile-skills-panel">
+                            <div class="section-head">
+                                <h2>Verified Skill Areas</h2>
+                                <span class="small muted">{{ profileTopicStats.length }}</span>
+                            </div>
+                            <div v-if="!profileTopicStats.length" class="empty">No skill results yet.</div>
+                            <div v-for="skill in profileTopicStats" :key="skill.topic" class="skill-row">
+                                <div class="skill-row-head">
+                                    <strong>{{ skill.topic }}</strong>
+                                    <span>{{ skill.passRate }}%</span>
+                                </div>
+                                <div class="progress-track">
+                                    <span :style="{ width: `${skill.passRate}%` }"></span>
+                                </div>
+                                <div class="muted small">{{ skill.passed }} passed / {{ skill.failed }} failed / best {{ skill.best }}%</div>
+                            </div>
+                        </article>
+
+                        <article class="panel profile-results-panel">
+                            <div class="section-head">
+                                <h2>Assessment History</h2>
+                                <span class="small muted">{{ profile.my_results.length }}</span>
+                            </div>
+                            <div v-if="!profile.my_results.length" class="empty">No recent results yet.</div>
+                            <div v-else class="profile-result-list">
+                                <div v-for="item in profile.my_results" :key="item.attempt_id" class="profile-result-row">
+                                    <div>
+                                        <span class="topic-badge" :data-topic="item.topic_name">{{ item.topic_name }}</span>
+                                        <strong>{{ item.level_name }}</strong>
+                                        <div class="muted small">{{ formatDate(item.ended_at) }}</div>
+                                    </div>
+                                    <div class="profile-result-score">
+                                        <strong>{{ item.score }}/{{ item.total_questions }}</strong>
+                                        <span :class="['result-chip', item.passed ? 'pass' : 'fail']">
+                                            {{ item.passed ? 'Passed' : 'Failed' }}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                        </article>
+                    </div>
                 </section>
 
                 <section v-else-if="view==='admin' && isAdmin" class="admin-layout">
@@ -591,12 +735,72 @@
                         </article>
                     </div>
                 </section>
+
+                <div v-if="resultsModal.open" class="app-modal-backdrop" @click.self="closeResults">
+                    <article class="app-modal results-modal" role="dialog" aria-modal="true" aria-labelledby="results-modal-title">
+                        <div class="modal-head">
+                            <div>
+                                <h2 id="results-modal-title">
+                                    {{ resultsModal.test?.topic_name }} - {{ resultsModal.test?.level_name }}
+                                </h2>
+                                <p class="muted small">All attempts across users</p>
+                            </div>
+                            <button class="modal-close-btn" type="button" @click="closeResults" aria-label="Close results">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i>
+                            </button>
+                        </div>
+
+                        <div v-if="resultsModal.loading" class="empty">Loading results...</div>
+                        <template v-else>
+                            <div class="results-stats">
+                                <div>
+                                    <span>Attempts</span>
+                                    <strong>{{ resultsModal.attempts.length }}</strong>
+                                </div>
+                                <div>
+                                    <span>Pass Rate</span>
+                                    <strong>{{ resultsModalPassRate }}%</strong>
+                                </div>
+                                <div>
+                                    <span>Best Score</span>
+                                    <strong>{{ resultsModalBestScore }}</strong>
+                                </div>
+                            </div>
+
+                            <div v-if="!resultsModal.attempts.length" class="empty">No attempts yet.</div>
+                            <div v-else class="results-table-wrap">
+                                <table class="results-table">
+                                    <thead>
+                                        <tr>
+                                            <th>User</th>
+                                            <th>Score</th>
+                                            <th>Status</th>
+                                            <th>Completed</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="attempt in resultsModal.attempts" :key="attempt.attempt_id">
+                                            <td><strong>{{ attempt.username }}</strong></td>
+                                            <td>{{ attempt.score }}/{{ attempt.total_questions }} ({{ Number(attempt.success_percent).toFixed(2) }}%)</td>
+                                            <td>
+                                                <span :class="['result-chip', attempt.passed ? 'pass' : 'fail']">
+                                                    {{ attempt.passed ? 'Passed' : 'Failed' }}
+                                                </span>
+                                            </td>
+                                            <td>{{ formatDate(attempt.ended_at) }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                    </article>
+                </div>
             </section>
         </main>
     </div>
     {% endraw %}
 
-    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="/static/vendor/vue/vue.global.prod.js"></script>
     <script src="/static/vue-app.js"></script>
 </body>
 </html>

@@ -535,7 +535,7 @@
                 </section>
 
                 <section v-else-if="view==='profile'" class="profile-page">
-                    <article class="panel profile-hero-panel">
+                    <article class="panel profile-hero-panel profile-command-panel">
                         <div class="profile-identity">
                             <div class="avatar profile-avatar" :style="avatarStyle(profileStats.username)" aria-hidden="true">
                                 {{ userInitials(profileStats.username) }}
@@ -551,59 +551,151 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="profile-score-panel">
-                            <span>Overall pass rate</span>
-                            <strong>{{ Number(profileStats.successRate).toFixed(0) }}%</strong>
-                            <div class="progress-track">
-                                <span :style="{ width: `${Math.min(Number(profileStats.successRate) || 0, 100)}%` }"></span>
+
+                        <div class="profile-week-strip">
+                            <div>
+                                <span>This week</span>
+                                <strong>{{ profileWeekSummary.attempts }}</strong>
+                                <small>attempts</small>
+                            </div>
+                            <div>
+                                <span>Avg score</span>
+                                <strong>{{ profileWeekSummary.avgScore }}%</strong>
+                                <small :class="profileWeekSummary.delta >= 0 ? 'ok' : 'bad'">{{ profileWeekSummary.deltaLabel }}</small>
+                            </div>
+                            <div>
+                                <span>Active days</span>
+                                <strong>{{ profileWeekSummary.activeDays }}/7</strong>
+                                <small>{{ profileWeekSummary.passed }} passed</small>
+                            </div>
+                        </div>
+
+                        <div class="profile-score-ring" :style="{ '--score-angle': `${Math.min(Math.max(Number(profileStats.successRate) || 0, 0), 100) * 3.6}deg` }" aria-label="Overall pass rate">
+                            <div>
+                                <strong>{{ Number(profileStats.successRate).toFixed(0) }}%</strong>
+                                <span>overall</span>
                             </div>
                         </div>
                     </article>
 
-                    <div class="profile-content-grid">
-                        <article class="panel profile-details-panel">
+                    <div class="profile-analytics-grid">
+                        <article class="panel profile-week-panel">
                             <div class="section-head">
-                                <h2>Account</h2>
-                                <span class="small muted">Local profile</span>
+                                <div>
+                                    <h2>Weekly Rhythm</h2>
+                                    <span class="small muted">Attempts by day</span>
+                                </div>
+                                <span class="small muted">{{ profileWeekSummary.attempts }} total</span>
                             </div>
-                            <div class="profile-details">
-                                <div><span>Email</span><strong>{{ profileStats.email }}</strong></div>
-                                <div><span>Credits</span><strong>{{ profileStats.credits }}</strong></div>
-                                <div><span>Completed</span><strong>{{ profileStats.testsDone }}</strong></div>
-                                <div><span>Role</span><strong>{{ roleLabel(profileStats.role) }}</strong></div>
+                            <div class="profile-week-bars">
+                                <div
+                                    v-for="day in profileWeeklyChart"
+                                    :key="day.key"
+                                    class="profile-week-bar"
+                                    :class="{ today: day.isToday, 'is-empty': !day.attempts }"
+                                    :title="`${day.label}: ${day.attempts} attempts, ${day.avgScore}% avg`"
+                                >
+                                    <div class="profile-week-bar-track">
+                                        <span :style="{ height: `${day.height}%` }"></span>
+                                    </div>
+                                    <strong>{{ day.attempts }}</strong>
+                                    <small>{{ day.label }}</small>
+                                </div>
+                            </div>
+                        </article>
+
+                        <article class="panel profile-trend-panel">
+                            <div class="section-head">
+                                <div>
+                                    <h2>Score Trend</h2>
+                                    <span class="small muted">Last {{ profileTrendChart.nodes.length }} attempts</span>
+                                </div>
+                                <span class="profile-trend-pill" :class="profileWeekSummary.delta >= 0 ? 'up' : 'down'">
+                                    {{ profileWeekSummary.deltaLabel }}
+                                </span>
+                            </div>
+                            <div class="profile-trend-chart">
+                                <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                    <polygon :points="profileTrendChart.areaPoints"></polygon>
+                                    <polyline :points="profileTrendChart.points"></polyline>
+                                    <circle
+                                        v-for="(point, index) in profileTrendChart.nodes"
+                                        :key="`trend-${index}`"
+                                        :cx="point.x"
+                                        :cy="point.y"
+                                        r="2.4"
+                                        :class="point.status"
+                                    ></circle>
+                                </svg>
+                            </div>
+                        </article>
+
+                        <article class="panel profile-outcome-panel">
+                            <div class="section-head">
+                                <div>
+                                    <h2>Outcome Mix</h2>
+                                    <span class="small muted">All completed attempts</span>
+                                </div>
+                            </div>
+                            <div class="profile-outcome-body">
+                                <div class="profile-outcome-donut" :style="profileOutcomeDonutStyle" aria-hidden="true">
+                                    <div>
+                                        <strong>{{ profileStats.testsDone }}</strong>
+                                        <span>tests</span>
+                                    </div>
+                                </div>
+                                <div class="profile-outcome-legend">
+                                    <div v-for="item in profileOutcomeBreakdown" :key="item.key" :class="['profile-outcome-row', item.key]">
+                                        <span></span>
+                                        <strong>{{ item.label }}</strong>
+                                        <em>{{ item.count }}</em>
+                                        <small>{{ item.percent }}%</small>
+                                    </div>
+                                </div>
                             </div>
                         </article>
 
                         <article class="panel profile-skills-panel">
                             <div class="section-head">
-                                <h2>Verified Skill Areas</h2>
-                                <span class="small muted">{{ profileTopicStats.length }}</span>
+                                <div>
+                                    <h2>Skill Map</h2>
+                                    <span class="small muted">{{ profileSkillMap.length }} verified areas</span>
+                                </div>
                             </div>
-                            <div v-if="!profileTopicStats.length" class="empty">No skill results yet.</div>
-                            <div v-for="skill in profileTopicStats" :key="skill.topic" class="skill-row">
-                                <div class="skill-row-head">
-                                    <strong>{{ skill.topic }}</strong>
-                                    <span>{{ skill.passRate }}%</span>
+                            <div v-if="!profileSkillMap.length" class="empty">No skill results yet.</div>
+                            <div v-else class="profile-skill-map">
+                                <div v-for="skill in profileSkillMap" :key="skill.topic" class="profile-skill-row">
+                                    <div class="profile-skill-head">
+                                        <span class="topic-badge" :data-topic="skill.topic">{{ skill.topic }}</span>
+                                        <strong>{{ skill.passRate }}%</strong>
+                                    </div>
+                                    <div class="profile-skill-track">
+                                        <span :style="{ width: `${skill.width}%` }"></span>
+                                    </div>
+                                    <div class="muted small">{{ skill.attempts }} attempts | {{ skill.passed }} passed | best {{ skill.best }}%</div>
                                 </div>
-                                <div class="progress-track">
-                                    <span :style="{ width: `${skill.passRate}%` }"></span>
-                                </div>
-                                <div class="muted small">{{ skill.passed }} passed / {{ skill.failed }} failed / best {{ skill.best }}%</div>
                             </div>
                         </article>
 
                         <article class="panel profile-results-panel">
                             <div class="section-head">
-                                <h2>Assessment History</h2>
-                                <span class="small muted">{{ profile.my_results.length }}</span>
+                                <div>
+                                    <h2>Recent Timeline</h2>
+                                    <span class="small muted">{{ profile.my_results.length }} records</span>
+                                </div>
                             </div>
                             <div v-if="!profile.my_results.length" class="empty">No recent results yet.</div>
-                            <div v-else class="profile-result-list">
-                                <div v-for="item in profile.my_results" :key="item.attempt_id" class="profile-result-row">
+                            <div v-else class="profile-timeline">
+                                <div
+                                    v-for="item in profileRecentResults.slice(0, 10)"
+                                    :key="item.attempt_id"
+                                    :class="['profile-timeline-item', resultChipClass(item)]"
+                                >
+                                    <span class="profile-timeline-dot"></span>
                                     <div>
                                         <span class="topic-badge" :data-topic="item.topic_name">{{ item.topic_name }}</span>
                                         <strong>{{ item.level_name }}</strong>
-                                        <div class="muted small">{{ formatDate(item.ended_at) }}</div>
+                                        <small>{{ formatDate(item.ended_at) }}</small>
                                     </div>
                                     <div class="profile-result-score">
                                         <strong>{{ scoreLabel(item) }}</strong>
@@ -821,7 +913,7 @@
                                                         @click="openEditQuestionModal(question)"
                                                         @keyup.enter="openEditQuestionModal(question)"
                                                     >
-                                                        <td class="select-col" @click.stop>
+                                                        <td class="select-col" data-label="Batch" @click.stop>
                                                             <label class="admin-row-select-toggle">
                                                                 <input
                                                                     type="checkbox"
@@ -831,15 +923,15 @@
                                                                 <span>{{ isQuestionSelected(question.id) ? 'Selected' : 'Pick' }}</span>
                                                             </label>
                                                         </td>
-                                                        <td>{{ question.question_text }}</td>
-                                                        <td>
+                                                        <td data-label="Question">{{ question.question_text }}</td>
+                                                        <td data-label="Metadata">
                                                             <div class="question-meta-badges">
                                                                 <span class="question-meta-badge">{{ questionTypeLabel(question.question_type) }}</span>
                                                                 <span class="question-meta-badge">{{ questionScoreText(question) }}</span>
                                                                 <span class="question-meta-badge">{{ questionOptionCountText(question) }}</span>
                                                             </div>
                                                         </td>
-                                                        <td>{{ questionCorrectText(question) }}</td>
+                                                        <td data-label="Answer">{{ questionCorrectText(question) }}</td>
                                                     </tr>
                                                 </tbody>
                                             </table>

@@ -296,6 +296,160 @@ createApp({
                 }))
                 .sort((a, b) => b.attempts - a.attempts || a.topic.localeCompare(b.topic));
         },
+        profileResultsChronological() {
+            return (this.profile?.my_results || [])
+                .filter((item) => item?.ended_at)
+                .slice()
+                .sort((a, b) => new Date(a.ended_at).getTime() - new Date(b.ended_at).getTime());
+        },
+        profileRecentResults() {
+            return this.profileResultsChronological.slice().reverse();
+        },
+        profileWeekSummary() {
+            const now = new Date();
+            const currentStart = new Date(now);
+            currentStart.setDate(now.getDate() - 6);
+            currentStart.setHours(0, 0, 0, 0);
+            const previousStart = new Date(currentStart);
+            previousStart.setDate(currentStart.getDate() - 7);
+
+            const current = [];
+            const previous = [];
+            const activeDays = new Set();
+            for (const item of this.profileResultsChronological) {
+                const ended = new Date(item.ended_at);
+                if (Number.isNaN(ended.getTime())) continue;
+                if (ended >= currentStart) {
+                    current.push(item);
+                    activeDays.add(ended.toISOString().slice(0, 10));
+                } else if (ended >= previousStart && ended < currentStart) {
+                    previous.push(item);
+                }
+            }
+
+            const average = (items) => {
+                if (!items.length) return 0;
+                return Math.round(items.reduce((sum, item) => sum + (Number(item.success_percent) || 0), 0) / items.length);
+            };
+            const avgScore = average(current);
+            const previousAvg = average(previous);
+            const delta = avgScore - previousAvg;
+            return {
+                attempts: current.length,
+                passed: current.filter((item) => item.passed && !item.disqualified).length,
+                failed: current.filter((item) => !item.passed && !item.disqualified).length,
+                disqualified: current.filter((item) => item.disqualified).length,
+                avgScore,
+                previousAvg,
+                delta,
+                activeDays: activeDays.size,
+                deltaLabel: `${delta >= 0 ? "+" : ""}${delta}%`,
+            };
+        },
+        profileWeeklyChart() {
+            const now = new Date();
+            const dayFormatter = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+            const buckets = [];
+            for (let offset = 6; offset >= 0; offset -= 1) {
+                const date = new Date(now);
+                date.setDate(now.getDate() - offset);
+                const key = date.toISOString().slice(0, 10);
+                buckets.push({
+                    key,
+                    label: dayFormatter.format(date),
+                    attempts: 0,
+                    scoreTotal: 0,
+                    passed: 0,
+                    failed: 0,
+                    disqualified: 0,
+                    isToday: offset === 0,
+                });
+            }
+            const byKey = new Map(buckets.map((day) => [day.key, day]));
+            for (const item of this.profileResultsChronological) {
+                if (!item?.ended_at) continue;
+                const key = new Date(item.ended_at).toISOString().slice(0, 10);
+                const bucket = byKey.get(key);
+                if (!bucket) continue;
+                bucket.attempts += 1;
+                bucket.scoreTotal += Number(item.success_percent) || 0;
+                if (item.disqualified) bucket.disqualified += 1;
+                else if (item.passed) bucket.passed += 1;
+                else bucket.failed += 1;
+            }
+            const maxAttempts = Math.max(...buckets.map((day) => day.attempts), 1);
+            return buckets.map((day) => {
+                const avgScore = day.attempts ? Math.round(day.scoreTotal / day.attempts) : 0;
+                return {
+                    ...day,
+                    avgScore,
+                    height: day.attempts ? Math.max(18, Math.round((day.attempts / maxAttempts) * 100)) : 8,
+                };
+            });
+        },
+        profileTrendChart() {
+            const pointsSource = this.profileResultsChronological.slice(-12);
+            if (!pointsSource.length) {
+                return { points: "0,92 100,92", areaPoints: "0,100 0,92 100,92 100,100", nodes: [] };
+            }
+            const lastIndex = Math.max(pointsSource.length - 1, 1);
+            const nodes = pointsSource.map((item, index) => {
+                const score = Math.max(0, Math.min(100, Number(item.success_percent) || 0));
+                const x = Math.round((index / lastIndex) * 100);
+                const y = Math.round(92 - score * 0.78);
+                return {
+                    x,
+                    y,
+                    score: Math.round(score),
+                    status: item.disqualified ? "dq" : (item.passed ? "pass" : "fail"),
+                };
+            });
+            const points = nodes.map((item) => `${item.x},${item.y}`).join(" ");
+            return {
+                points,
+                areaPoints: `0,100 ${points} 100,100`,
+                nodes,
+            };
+        },
+        profileOutcomeBreakdown() {
+            const results = this.profile?.my_results || [];
+            const counts = [
+                { key: "pass", label: "Passed", count: 0, color: "#0f7a4f" },
+                { key: "fail", label: "Failed", count: 0, color: "#b42318" },
+                { key: "dq", label: "Disqualified", count: 0, color: "#9a5b21" },
+            ];
+            for (const item of results) {
+                if (item.disqualified) counts[2].count += 1;
+                else if (item.passed) counts[0].count += 1;
+                else counts[1].count += 1;
+            }
+            const total = Math.max(counts.reduce((sum, item) => sum + item.count, 0), 1);
+            return counts.map((item) => ({ ...item, percent: Math.round((item.count / total) * 100) }));
+        },
+        profileOutcomeDonutStyle() {
+            const breakdown = this.profileOutcomeBreakdown;
+            const countTotal = breakdown.reduce((sum, item) => sum + item.count, 0);
+            if (!countTotal) {
+                return { background: "conic-gradient(rgba(203, 213, 225, 0.72) 0% 100%)" };
+            }
+            let cursor = 0;
+            const stops = breakdown
+                .map((item) => {
+                    const start = cursor;
+                    cursor += item.percent;
+                    return `${item.color} ${start}% ${cursor}%`;
+                })
+                .join(", ");
+            return {
+                background: `conic-gradient(${stops || "rgba(203, 213, 225, 0.7) 0% 100%"})`,
+            };
+        },
+        profileSkillMap() {
+            return this.profileTopicStats.map((skill) => ({
+                ...skill,
+                width: Math.max(6, Math.min(100, skill.passRate)),
+            }));
+        },
         resultsModalPassRate() {
             const attempts = this.resultsModal.attempts || [];
             if (!attempts.length) return "0.00";

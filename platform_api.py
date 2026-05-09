@@ -24,7 +24,7 @@ load_dotenv()
 def normalize_database_url(url: str) -> str:
     value = (url or "").strip()
     if not value:
-        return "sqlite:///./platform_backend.db"
+        raise RuntimeError("DATABASE_URL must be set. Configure PostgreSQL in .env before starting the API.")
     if value.startswith("postgres://"):
         value = value.replace("postgres://", "postgresql://", 1)
     if value.startswith("postgresql+psycopg2://"):
@@ -54,7 +54,7 @@ def normalize_database_url(url: str) -> str:
     return value
 
 
-DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL", "sqlite:///./platform_backend.db"))
+DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL", ""))
 JWT_SECRET = os.getenv("JWT_SECRET", "change-this-secret-in-production")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))

@@ -4,7 +4,7 @@ from typing import Any
 import requests
 from env_loader import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -19,6 +19,11 @@ COOKIE_NAME = "platform_token"
 app = FastAPI(title="Testing Platform Web UI (Vue)", version="2.0.0")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse("static/favicon.svg", media_type="image/svg+xml")
 
 
 class LoginIn(BaseModel):

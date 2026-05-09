@@ -151,9 +151,9 @@ To support shared credentials between website + desktop app, web-based admin pan
 pip install -r platform_requirements.txt
 ```
 
-2. (Optional but recommended) configure environment variables or copy `.env.example` to `.env`:
+2. Configure environment variables or copy `.env.example` to `.env`:
 
-- `DATABASE_URL` (example: PostgreSQL URL in production)
+- `DATABASE_URL` (required PostgreSQL URL)
 - `JWT_SECRET`
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER`
 

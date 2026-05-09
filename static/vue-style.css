@@ -24,6 +24,21 @@
 }
 
 html,
+body,
+* {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+}
+
+html,
 body {
     min-width: 320px;
     min-height: 100%;
@@ -530,7 +545,7 @@ textarea:focus {
 .admin-record-list,
 .admin-record-detail {
     overflow: auto;
-    scrollbar-width: thin;
+    scrollbar-width: none;
 }
 
 .available-tests-panel {

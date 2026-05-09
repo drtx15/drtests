@@ -3,7 +3,21 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Testing Platform</title>
+    <title>Assessment Platform</title>
+    <script>
+        (() => {
+            const key = "assessment-platform-theme";
+            let stored = null;
+            try {
+                stored = window.localStorage.getItem(key);
+            } catch (_err) {
+                stored = null;
+            }
+            const systemDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            const theme = stored === "dark" || stored === "light" ? stored : (systemDark ? "dark" : "light");
+            document.documentElement.dataset.theme = theme;
+        })();
+    </script>
     <link rel="icon" href="/favicon.ico" type="image/svg+xml">
     <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link rel="stylesheet" href="/static/vue-style.css">
@@ -11,23 +25,23 @@
 </head>
 <body>
     {% raw %}
-    <div id="app" class="site-shell">
+    <div id="app" class="site-shell" :data-theme="theme">
         <header class="app-header" v-if="authenticated && view !== 'test'">
             <div class="app-header-inner">
                 <div class="brand">
                     <span class="brand-mark" aria-hidden="true">
                         <i class="bi bi-journal-check"></i>
                     </span>
-                    <span>Testing Platform</span>
+                    <span>Assessment Platform</span>
                 </div>
                 <nav class="app-nav">
                     <button class="nav-btn" :class="{active: view==='dashboard'}" @click="setView('dashboard')">
                         <i class="bi bi-grid-1x2-fill icon" aria-hidden="true"></i>
-                        <span>Dashboard</span>
+                        <span>Tests</span>
                     </button>
                     <button v-if="isAdmin" class="nav-btn" :class="{active: view==='admin'}" @click="setView('admin')">
                         <i class="bi bi-sliders2 icon" aria-hidden="true"></i>
-                        <span>Admin</span>
+                        <span>Administration</span>
                     </button>
                     <div class="profile-menu-wrap">
                         <button
@@ -56,21 +70,53 @@
                         </div>
                     </div>
                 </nav>
+                <div class="header-tools">
+                    <button
+                        class="theme-toggle"
+                        type="button"
+                        @click="toggleTheme"
+                        :aria-label="theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'"
+                        :title="theme === 'dark' ? 'Day mode' : 'Night mode'"
+                    >
+                        <i :class="['bi', theme === 'dark' ? 'bi-sun' : 'bi-moon-stars']" aria-hidden="true"></i>
+                        <span>{{ theme === 'dark' ? 'Day' : 'Night' }}</span>
+                    </button>
+                </div>
             </div>
         </header>
 
-        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'dashboard-main': authenticated && view==='dashboard' }]">
+        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'dashboard-main': authenticated && view==='dashboard', 'profile-main': authenticated && view==='profile' }]">
             <div v-if="booting" class="state-card">Loading...</div>
 
             <section v-else-if="!authenticated" class="auth-wrap">
-                <div class="auth-card">
-                    <h1>Sign in</h1>
-                    <div v-if="error" class="alert error">{{ error }}</div>
-                    <label>Username or Email</label>
-                    <input v-model.trim="login.username" type="text" placeholder="Enter username or email">
-                    <label>Password</label>
-                    <input v-model="login.password" type="password" placeholder="Enter password" @keyup.enter="loginSubmit">
-                    <button class="btn primary full" @click="loginSubmit" :disabled="busy">Login</button>
+                <div class="auth-shell">
+                    <div class="auth-top">
+                        <div class="brand">
+                            <span class="brand-mark" aria-hidden="true">
+                                <i class="bi bi-journal-check"></i>
+                            </span>
+                            <span>Assessment Platform</span>
+                        </div>
+                        <button
+                            class="theme-toggle auth-theme-toggle"
+                            type="button"
+                            @click="toggleTheme"
+                            :aria-label="theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'"
+                            :title="theme === 'dark' ? 'Day mode' : 'Night mode'"
+                        >
+                            <i :class="['bi', theme === 'dark' ? 'bi-sun' : 'bi-moon-stars']" aria-hidden="true"></i>
+                            <span>{{ theme === 'dark' ? 'Day' : 'Night' }}</span>
+                        </button>
+                    </div>
+                    <div class="auth-card">
+                        <h1>Sign in</h1>
+                        <div v-if="error" class="alert error">{{ error }}</div>
+                        <label>Username or Email</label>
+                        <input v-model.trim="login.username" type="text" placeholder="Enter username or email">
+                        <label>Password</label>
+                        <input v-model="login.password" type="password" placeholder="Enter password" @keyup.enter="loginSubmit">
+                        <button class="btn primary full" @click="loginSubmit" :disabled="busy">Login</button>
+                    </div>
                 </div>
             </section>
 
@@ -84,7 +130,7 @@
                         <details class="panel filter-panel advanced-filter-panel">
                             <summary class="advanced-filter-summary">
                                 <span>
-                                    <strong>Advanced Filters</strong>
+                                    <strong>Test Filters</strong>
                                     <small>{{ selectedTopicFilter || 'All tests' }} | {{ filteredTests.length }} visible</small>
                                 </span>
                                 <i class="bi bi-chevron-down" aria-hidden="true"></i>
@@ -126,12 +172,12 @@
                         <article class="panel users-panel leaderboard-panel">
                             <div class="section-head">
                                 <div>
-                                    <h2>This Week Top</h2>
-                                    <span class="small muted">Leaderboard</span>
+                                    <h2>Weekly Performance</h2>
+                                    <span class="small muted">Attempts and pass rate</span>
                                 </div>
                                 <span class="small muted">{{ weeklyLeaderboard.length }}</span>
                             </div>
-                            <div v-if="!weeklyLeaderboard.length" class="empty">No leaderboard activity yet.</div>
+                            <div v-if="!weeklyLeaderboard.length" class="empty">No weekly results yet.</div>
                             <div v-else class="people-list leaderboard-list">
                                 <div v-for="(user, index) in weeklyLeaderboard" :key="user.id || user.username" class="user-row leaderboard-row">
                                     <div class="user-main">
@@ -228,7 +274,7 @@
                                 <details class="comment-disclosure">
                                     <summary class="comment-summary">
                                         <span class="comment-toggle">
-                                            {{ commentCount(test.id) }} {{ commentCount(test.id) === 1 ? 'comment' : 'comments' }}
+                                            {{ commentCount(test.id) }} {{ commentCount(test.id) === 1 ? 'note' : 'notes' }}
                                             <i class="bi bi-chevron-down comment-chevron" aria-hidden="true"></i>
                                         </span>
                                         <span v-if="commentCount(test.id)" class="muted small">{{ lastCommentLabel(test.id) }}</span>
@@ -242,14 +288,14 @@
                                             <textarea
                                                 v-model="commentDrafts[test.id]"
                                                 rows="1"
-                                                placeholder="Write a comment..."
+                                                placeholder="Add an internal note"
                                             ></textarea>
                                             <button
                                                 class="btn primary small comment-submit icon-btn"
                                                 @click="postComment(test.id)"
                                                 :disabled="busy"
-                                                aria-label="Post comment"
-                                                title="Post comment"
+                                                aria-label="Post note"
+                                                title="Post note"
                                             >
                                                 <i class="bi bi-send icon" aria-hidden="true"></i>
                                             </button>
@@ -279,8 +325,8 @@
                                                     class="comment-more-text"
                                                     href="#"
                                                     @click.prevent="showMoreComments(test.id)"
-                                                    aria-label="Show more comments"
-                                                    title="Show more comments"
+                                                    aria-label="Show more notes"
+                                                    title="Show more notes"
                                                 >
                                                     Show more
                                                 </a>
@@ -295,7 +341,7 @@
                     <aside class="side-col">
                         <article class="panel performance-panel">
                             <div class="section-head">
-                                <h2>My Performance</h2>
+                                <h2>My Status</h2>
                                 <span class="result-chip pass">{{ dashboardStats.passed }} passed</span>
                             </div>
                             <div class="performance-score">
@@ -316,7 +362,7 @@
 
                         <article class="panel activity-panel">
                             <div class="section-head">
-                                <h2>Result Feed</h2>
+                                <h2>Recent Results</h2>
                                 <span class="small muted">{{ dashboard.social_dashboard.recent_results.length }}</span>
                             </div>
                             <div v-if="!dashboard.social_dashboard.recent_results.length" class="empty">No results yet.</div>
@@ -356,7 +402,7 @@
                                 {{ scoreLabel(testSession.result) }} - {{ Number(testSession.result.success_percent).toFixed(2) }}%
                             </p>
                             <div class="test-result-actions">
-                                <button class="btn primary" type="button" @click="setView('dashboard')">Dashboard</button>
+                                <button class="btn primary" type="button" @click="setView('dashboard')">Tests</button>
                                 <button v-if="testSession.test" class="btn secondary" type="button" @click="enterTestMode(testSession.test)" :disabled="busy || !Number(me?.credits || 0)">
                                     Retake
                                 </button>
@@ -382,7 +428,7 @@
                                 <span>Secure mode begins after Start Test. Questions are not loaded until then.</span>
                             </div>
                             <div class="test-result-actions">
-                                <button class="btn secondary" type="button" @click="setView('dashboard')" :disabled="busy">Dashboard</button>
+                                <button class="btn secondary" type="button" @click="setView('dashboard')" :disabled="busy">Tests</button>
                                 <button class="btn primary" type="button" @click="startWebTest()" :disabled="busy || testSession.loading || !Number(me?.credits || 0)">
                                     Start Test
                                 </button>
@@ -529,8 +575,8 @@
                         <i class="bi bi-shield-lock" aria-hidden="true"></i>
                         <div>
                             <h1>No Active Test</h1>
-                            <p class="muted">Tests can only be opened from the Start button on the dashboard.</p>
-                            <button class="btn primary" type="button" @click="setView('dashboard')">Dashboard</button>
+                            <p class="muted">Tests can only be opened from the Start button on the tests page.</p>
+                            <button class="btn primary" type="button" @click="setView('dashboard')">Tests</button>
                         </div>
                     </article>
                 </section>
@@ -547,106 +593,56 @@
                                 <p>{{ profileStats.email }}</p>
                                 <div class="profile-badge-row">
                                     <span class="role-badge">{{ roleLabel(profileStats.role) }}</span>
-                                    <span class="result-chip pass">{{ profileStats.passed }} passed</span>
-                                    <span class="result-chip fail">{{ profileStats.failed }} failed</span>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="profile-week-strip">
+                        <div
+                            class="profile-score-ring"
+                            :style="{ '--overall-width': `${Math.min(Math.max(Number(profileStats.successRate) || 0, 0), 100)}%` }"
+                            v-on="profileTooltipEvents(profileOverallHoverTitle())"
+                            tabindex="0"
+                            aria-label="Overall pass rate"
+                        >
                             <div>
-                                <span>This week</span>
-                                <strong>{{ profileWeekSummary.attempts }}</strong>
-                                <small>attempts</small>
-                            </div>
-                            <div>
-                                <span>Avg score</span>
-                                <strong>{{ profileWeekSummary.avgScore }}%</strong>
-                                <small :class="profileWeekSummary.delta >= 0 ? 'ok' : 'bad'">{{ profileWeekSummary.deltaLabel }}</small>
-                            </div>
-                            <div>
-                                <span>Active days</span>
-                                <strong>{{ profileWeekSummary.activeDays }}/7</strong>
-                                <small>{{ profileWeekSummary.passed }} passed</small>
-                            </div>
-                        </div>
-
-                        <div class="profile-score-ring" :style="{ '--score-angle': `${Math.min(Math.max(Number(profileStats.successRate) || 0, 0), 100) * 3.6}deg` }" aria-label="Overall pass rate">
-                            <div>
+                                <span>Overall pass rate</span>
                                 <strong>{{ Number(profileStats.successRate).toFixed(0) }}%</strong>
-                                <span>overall</span>
+                                <small>{{ profileStats.testsDone }} completed attempts</small>
+                                <div class="profile-overall-track">
+                                    <span></span>
+                                </div>
                             </div>
                         </div>
-                    </article>
 
-                    <div class="profile-analytics-grid">
-                        <article class="panel profile-week-panel">
-                            <div class="section-head">
-                                <div>
-                                    <h2>Weekly Rhythm</h2>
-                                    <span class="small muted">Attempts by day</span>
-                                </div>
-                                <span class="small muted">{{ profileWeekSummary.attempts }} total</span>
-                            </div>
-                            <div class="profile-week-bars">
-                                <div
-                                    v-for="day in profileWeeklyChart"
-                                    :key="day.key"
-                                    class="profile-week-bar"
-                                    :class="{ today: day.isToday, 'is-empty': !day.attempts }"
-                                    :title="`${day.label}: ${day.attempts} attempts, ${day.avgScore}% avg`"
-                                >
-                                    <div class="profile-week-bar-track">
-                                        <span :style="{ height: `${day.height}%` }"></span>
-                                    </div>
-                                    <strong>{{ day.attempts }}</strong>
-                                    <small>{{ day.label }}</small>
-                                </div>
-                            </div>
-                        </article>
-
-                        <article class="panel profile-trend-panel">
-                            <div class="section-head">
-                                <div>
-                                    <h2>Score Trend</h2>
-                                    <span class="small muted">Last {{ profileTrendChart.nodes.length }} attempts</span>
-                                </div>
-                                <span class="profile-trend-pill" :class="profileWeekSummary.delta >= 0 ? 'up' : 'down'">
-                                    {{ profileWeekSummary.deltaLabel }}
-                                </span>
-                            </div>
-                            <div class="profile-trend-chart">
-                                <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                                    <polygon :points="profileTrendChart.areaPoints"></polygon>
-                                    <polyline :points="profileTrendChart.points"></polyline>
-                                    <circle
-                                        v-for="(point, index) in profileTrendChart.nodes"
-                                        :key="`trend-${index}`"
-                                        :cx="point.x"
-                                        :cy="point.y"
-                                        r="2.4"
-                                        :class="point.status"
-                                    ></circle>
-                                </svg>
-                            </div>
-                        </article>
-
-                        <article class="panel profile-outcome-panel">
-                            <div class="section-head">
+                        <div class="profile-sidebar-section profile-outcome-compact">
+                            <div class="profile-side-head">
                                 <div>
                                     <h2>Outcome Mix</h2>
                                     <span class="small muted">All completed attempts</span>
                                 </div>
                             </div>
                             <div class="profile-outcome-body">
-                                <div class="profile-outcome-donut" :style="profileOutcomeDonutStyle" aria-hidden="true">
-                                    <div>
-                                        <strong>{{ profileStats.testsDone }}</strong>
-                                        <span>tests</span>
-                                    </div>
+                                <div class="profile-outcome-summary">
+                                    <strong>{{ profileStats.testsDone }}</strong>
+                                    <span>completed attempts</span>
+                                </div>
+                                <div class="profile-outcome-stack" aria-hidden="true">
+                                    <span
+                                        v-for="item in profileOutcomeBreakdown"
+                                        :key="`stack-${item.key}`"
+                                        :class="item.key"
+                                        :style="{ width: `${Math.max(item.percent, item.count ? 3 : 0)}%` }"
+                                        v-on="profileTooltipEvents(profileOutcomeHoverTitle(item))"
+                                    ></span>
                                 </div>
                                 <div class="profile-outcome-legend">
-                                    <div v-for="item in profileOutcomeBreakdown" :key="item.key" :class="['profile-outcome-row', item.key]">
+                                    <div
+                                        v-for="item in profileOutcomeBreakdown"
+                                        :key="item.key"
+                                        :class="['profile-outcome-row', item.key]"
+                                        v-on="profileTooltipEvents(profileOutcomeHoverTitle(item))"
+                                        tabindex="0"
+                                    >
                                         <span></span>
                                         <strong>{{ item.label }}</strong>
                                         <em>{{ item.count }}</em>
@@ -654,10 +650,10 @@
                                     </div>
                                 </div>
                             </div>
-                        </article>
+                        </div>
 
-                        <article class="panel profile-skills-panel">
-                            <div class="section-head">
+                        <div class="profile-sidebar-section profile-skill-compact">
+                            <div class="profile-side-head">
                                 <div>
                                     <h2>Skill Map</h2>
                                     <span class="small muted">{{ profileSkillMap.length }} verified areas</span>
@@ -665,46 +661,167 @@
                             </div>
                             <div v-if="!profileSkillMap.length" class="empty">No skill results yet.</div>
                             <div v-else class="profile-skill-map">
-                                <div v-for="skill in profileSkillMap" :key="skill.topic" class="profile-skill-row">
+                                <div
+                                    v-for="skill in profileSkillMap"
+                                    :key="skill.topic"
+                                    class="profile-skill-row"
+                                    v-on="profileTooltipEvents(profileSkillHoverTitle(skill))"
+                                    tabindex="0"
+                                >
                                     <div class="profile-skill-head">
-                                        <span class="topic-badge" :data-topic="skill.topic">{{ skill.topic }}</span>
+                                        <div>
+                                            <span class="topic-badge" :data-topic="skill.topic">{{ skill.topic }}</span>
+                                            <small>{{ skill.attempts }} attempts | best {{ skill.best }}%</small>
+                                        </div>
                                         <strong>{{ skill.passRate }}%</strong>
                                     </div>
                                     <div class="profile-skill-track">
                                         <span :style="{ width: `${skill.width}%` }"></span>
                                     </div>
-                                    <div class="muted small">{{ skill.attempts }} attempts | {{ skill.passed }} passed | best {{ skill.best }}%</div>
                                 </div>
                             </div>
-                        </article>
+                        </div>
+                    </article>
 
-                        <article class="panel profile-results-panel">
+                    <div class="profile-analytics-grid">
+                        <article class="panel profile-trend-panel">
                             <div class="section-head">
                                 <div>
-                                    <h2>Recent Timeline</h2>
-                                    <span class="small muted">{{ profile.my_results.length }} records</span>
+                                    <h2>Score Trend</h2>
+                                    <span class="small muted">{{ profileTrendRangeLabel }} | {{ profileTrendRecentResults.length }} attempts</span>
+                                </div>
+                                <div class="profile-trend-tools">
+                                    <div class="profile-trend-controls" aria-label="Score trend range">
+                                        <button
+                                            v-for="option in profileTrendRangeOptions"
+                                            :key="option.key"
+                                            type="button"
+                                            :class="{ active: profileTrendRange === option.key }"
+                                            :title="option.title"
+                                            @click="profileTrendRange = option.key"
+                                        >
+                                            {{ option.label }}
+                                        </button>
+                                    </div>
+                                    <span class="profile-trend-pill" :class="profileTrendStats.change >= 0 ? 'up' : 'down'">
+                                        {{ profileTrendStats.changeLabel }}
+                                    </span>
                                 </div>
                             </div>
-                            <div v-if="!profile.my_results.length" class="empty">No recent results yet.</div>
-                            <div v-else class="profile-timeline">
-                                <div
-                                    v-for="item in profileRecentResults.slice(0, 10)"
-                                    :key="item.attempt_id"
-                                    :class="['profile-timeline-item', resultChipClass(item)]"
-                                >
-                                    <span class="profile-timeline-dot"></span>
-                                    <div>
-                                        <span class="topic-badge" :data-topic="item.topic_name">{{ item.topic_name }}</span>
-                                        <strong>{{ item.level_name }}</strong>
-                                        <small>{{ formatDate(item.ended_at) }}</small>
+                            <div class="profile-trend-body">
+                                <div class="profile-trend-main">
+                                    <div class="profile-trend-chart-shell">
+                                        <div class="profile-trend-y-title" aria-hidden="true">Score %</div>
+                                        <div class="profile-trend-axis" aria-hidden="true">
+                                            <span v-for="tick in profileTrendChart.ticks" :key="`axis-${tick.value}`">{{ tick.label }}</span>
+                                        </div>
+                                        <div
+                                            class="profile-trend-chart"
+                                            v-on="profileTooltipEvents(profileTrendChartHoverTitle())"
+                                            tabindex="0"
+                                        >
+                                            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                                <line
+                                                    v-for="tick in profileTrendChart.ticks"
+                                                    :key="`tick-${tick.value}`"
+                                                    class="trend-grid-line"
+                                                    x1="0"
+                                                    x2="100"
+                                                    :y1="tick.y"
+                                                    :y2="tick.y"
+                                                ></line>
+                                                <line
+                                                    v-for="x in profileTrendChart.verticalTicks"
+                                                    :key="`vertical-tick-${x}`"
+                                                    class="trend-grid-line vertical"
+                                                    :x1="x"
+                                                    :x2="x"
+                                                    y1="8"
+                                                    y2="92"
+                                                ></line>
+                                                <line
+                                                    class="trend-average-line"
+                                                    v-if="profileTrendChart.showAverage"
+                                                    x1="0"
+                                                    x2="100"
+                                                    :y1="profileTrendChart.averageY"
+                                                    :y2="profileTrendChart.averageY"
+                                                ></line>
+                                                <path class="trend-line" :d="profileTrendChart.linePath"></path>
+                                            </svg>
+                                            <button
+                                                v-for="(point, index) in profileTrendChart.nodes"
+                                                :key="`trend-dot-${index}`"
+                                                class="trend-dot"
+                                                type="button"
+                                                :style="{ left: `${point.x}%`, top: `${point.y}%` }"
+                                                v-on="profileTooltipEvents(profileTrendPointTitle(point))"
+                                                :aria-label="profileTrendPointTitle(point)"
+                                            ></button>
+                                        </div>
+                                        <div class="profile-trend-x-title" aria-hidden="true">Attempts</div>
                                     </div>
-                                    <div class="profile-result-score">
-                                        <strong>{{ scoreLabel(item) }}</strong>
-                                        <span :class="['result-chip', resultChipClass(item)]">
-                                            {{ resultStatusText(item) }}
-                                        </span>
+                                    <div class="profile-trend-stat-grid">
+                                        <div v-on="profileTooltipEvents(profileTrendMetricTitle('latest'))" tabindex="0"><span>Latest</span><strong>{{ profileTrendStats.latestScore }}</strong></div>
+                                        <div v-on="profileTooltipEvents(profileTrendMetricTitle('average'))" tabindex="0"><span>Average</span><strong>{{ profileTrendStats.averageScore }}</strong></div>
+                                        <div v-on="profileTooltipEvents(profileTrendMetricTitle('median'))" tabindex="0"><span>Median</span><strong>{{ profileTrendStats.medianScore }}</strong></div>
+                                        <div v-on="profileTooltipEvents(profileTrendMetricTitle('best'))" tabindex="0"><span>Best</span><strong>{{ profileTrendStats.bestScore }}</strong></div>
+                                        <div v-on="profileTooltipEvents(profileTrendMetricTitle('deviation'))" tabindex="0"><span>Deviation</span><strong>{{ profileTrendStats.deviationLabel }}</strong></div>
+                                        <div v-on="profileTooltipEvents(profileTrendMetricTitle('range'))" tabindex="0"><span>Range</span><strong>{{ profileTrendStats.rangeLabel }}</strong></div>
                                     </div>
                                 </div>
+                                <aside class="profile-trend-recent">
+                                    <div v-if="!profileTrendRecentResults.length" class="empty">No recent results in this range.</div>
+                                    <div v-else class="profile-trend-timeline" @scroll.passive="hideProfileTooltip">
+                                        <div
+                                            v-for="item in profileTrendRecentResults"
+                                            :key="item.attempt_id"
+                                            :class="['profile-trend-timeline-item', resultChipClass(item)]"
+                                            v-on="profileTooltipEvents(profileResultHoverTitle(item))"
+                                            tabindex="0"
+                                        >
+                                            <span class="profile-timeline-dot"></span>
+                                            <div>
+                                                <div class="profile-timeline-title">
+                                                    <span class="topic-badge" :data-topic="item.topic_name">{{ item.topic_name }}</span>
+                                                    <strong>{{ item.level_name }}</strong>
+                                                </div>
+                                                <small>{{ formatDate(item.ended_at) }}</small>
+                                            </div>
+                                            <strong>{{ scoreLabel(item) }}</strong>
+                                        </div>
+                                    </div>
+                                    <div class="profile-week-rail">
+                                        <div class="profile-side-head">
+                                            <div>
+                                                <h3>Weekly Rhythm</h3>
+                                                <span class="small muted">{{ profileWeekSummary.attempts }} attempts this week</span>
+                                            </div>
+                                        </div>
+                                        <div class="profile-week-bars" aria-label="Weekly attempts by day">
+                                            <div
+                                                v-for="day in profileWeeklyChart"
+                                                :key="day.key"
+                                                class="profile-week-bar"
+                                                :class="{ today: day.isToday, 'is-empty': !day.attempts }"
+                                                v-on="profileTooltipEvents(profileWeekDayTitle(day))"
+                                                tabindex="0"
+                                            >
+                                                <div class="profile-week-day">
+                                                    <strong>{{ day.label }}</strong>
+                                                    <small v-if="day.isToday">Today</small>
+                                                </div>
+                                                <div class="profile-week-bar-track">
+                                                    <span :style="{ width: `${day.width}%` }"></span>
+                                                </div>
+                                                <div class="profile-week-count">
+                                                    <strong>{{ day.attempts }}</strong>
+                                                    <small>{{ day.avgScore }}%</small>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </aside>
                             </div>
                         </article>
                     </div>
@@ -712,7 +829,7 @@
 
                 <section v-else-if="view==='admin' && isAdmin" class="admin-layout">
                     <aside class="admin-sidebar">
-                        <div class="admin-brand">Testing Platform</div>
+                        <div class="admin-brand">Assessment Platform</div>
                         <nav class="admin-nav">
                             <button
                                 class="admin-nav-btn"
@@ -1572,6 +1689,20 @@
                 </div>
             </section>
         </main>
+        <div
+            v-if="profileTooltip.visible"
+            class="profile-tooltip"
+            :style="{ left: `${profileTooltip.x}px`, top: `${profileTooltip.y}px` }"
+            role="tooltip"
+        >
+            <div
+                v-for="(line, index) in profileTooltip.text.split('\n')"
+                :key="`profile-tooltip-${index}`"
+                :class="['profile-tooltip-line', { 'is-title': index === 0 }]"
+            >
+                {{ line }}
+            </div>
+        </div>
     </div>
     {% endraw %}
 

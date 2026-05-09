@@ -8,6 +8,7 @@ createApp({
             authenticated: false,
             me: null,
             view: "dashboard",
+            theme: "light",
             profileMenuOpen: false,
             error: "",
             success: "",
@@ -17,6 +18,13 @@ createApp({
             },
             testSearchQuery: "",
             selectedTopicFilter: "",
+            profileTrendRange: "7d",
+            profileTooltip: {
+                visible: false,
+                text: "",
+                x: 0,
+                y: 0,
+            },
             commentDrafts: {},
             commentVisibleCounts: {},
             resultsModal: {
@@ -288,18 +296,35 @@ createApp({
             for (const result of this.profile?.my_results || []) {
                 const topic = result.topic_name || "General";
                 if (!byTopic.has(topic)) {
-                    byTopic.set(topic, { topic, attempts: 0, passed: 0, failed: 0, best: 0 });
+                    byTopic.set(topic, {
+                        topic,
+                        attempts: 0,
+                        passed: 0,
+                        failed: 0,
+                        disqualified: 0,
+                        best: 0,
+                        scoreTotal: 0,
+                        latestScore: 0,
+                        lastAt: "",
+                    });
                 }
                 const item = byTopic.get(topic);
                 const score = Number(result.success_percent) || 0;
                 item.attempts += 1;
+                item.scoreTotal += score;
                 item.best = Math.max(item.best, Math.round(score));
-                if (result.passed) item.passed += 1;
+                if (!item.lastAt || new Date(result.ended_at).getTime() > new Date(item.lastAt).getTime()) {
+                    item.lastAt = result.ended_at || "";
+                    item.latestScore = Math.round(score);
+                }
+                if (result.disqualified) item.disqualified += 1;
+                else if (result.passed) item.passed += 1;
                 else item.failed += 1;
             }
             return Array.from(byTopic.values())
                 .map((item) => ({
                     ...item,
+                    avgScore: item.attempts ? Math.round(item.scoreTotal / item.attempts) : 0,
                     passRate: item.attempts ? Math.round((item.passed / item.attempts) * 100) : 0,
                 }))
                 .sort((a, b) => b.attempts - a.attempts || a.topic.localeCompare(b.topic));
@@ -312,6 +337,21 @@ createApp({
         },
         profileRecentResults() {
             return this.profileResultsChronological.slice().reverse();
+        },
+        profileTrendRangeOptions() {
+            return [
+                { key: "7d", label: "7d", title: "Last 7 days" },
+                { key: "30d", label: "30d", title: "Last 30 days" },
+                { key: "10a", label: "10 attempts", title: "Last 10 attempts" },
+                { key: "all", label: "All", title: "All results" },
+            ];
+        },
+        profileTrendRangeLabel() {
+            const selected = this.profileTrendRangeOptions.find((item) => item.key === this.profileTrendRange);
+            return selected?.title || "Last 7 days";
+        },
+        profileTrendRecentResults() {
+            return this.profileTrendWindow.slice().reverse();
         },
         profileWeekSummary() {
             const dayKey = (date) => [
@@ -398,43 +438,145 @@ createApp({
             const maxAttempts = Math.max(...buckets.map((day) => day.attempts), 1);
             return buckets.map((day) => {
                 const avgScore = day.attempts ? Math.round(day.scoreTotal / day.attempts) : 0;
+                const width = day.attempts ? Math.max(8, Math.round((day.attempts / maxAttempts) * 100)) : 0;
                 return {
                     ...day,
                     avgScore,
+                    width,
                     height: day.attempts ? Math.max(18, Math.round((day.attempts / maxAttempts) * 100)) : 8,
                 };
             });
         },
         profileTrendChart() {
-            const pointsSource = this.profileResultsChronological.slice(-12);
+            const plotTop = 8;
+            const plotBottom = 92;
+            const plotHeight = plotBottom - plotTop;
+            const linePathFor = (items) => items.map((item, index) => `${index ? "L" : "M"} ${item.x} ${item.y}`).join(" ");
+            const pointsSource = this.profileTrendWindow;
+            const scores = pointsSource.map((item) => Math.max(0, Math.min(100, Number(item.success_percent) || 0)));
+            const rawMin = scores.length ? Math.min(...scores) : 0;
+            const rawMax = scores.length ? Math.max(...scores) : 100;
+            const rawSpread = rawMax - rawMin;
+            const padding = rawSpread < 18 ? 10 : Math.ceil(rawSpread * 0.1);
+            let domainMin = Math.max(0, Math.floor((rawMin - padding) / 5) * 5);
+            let domainMax = Math.min(100, Math.ceil((rawMax + padding) / 5) * 5);
+            if (domainMax - domainMin < 20) {
+                domainMax = Math.min(100, domainMin + 20);
+                if (domainMax - domainMin < 20) domainMin = Math.max(0, domainMax - 20);
+            }
+            const yForScore = (value) => {
+                const safeValue = Math.max(domainMin, Math.min(domainMax, Number(value) || 0));
+                const ratio = (domainMax - safeValue) / Math.max(domainMax - domainMin, 1);
+                return Math.round(plotTop + ratio * plotHeight);
+            };
+            const tickValues = [domainMax, Math.round((domainMax + domainMin) / 2), domainMin];
+            const ticks = tickValues.map((value) => ({ value, label: `${value}`, y: yForScore(value) }));
+            const verticalTicks = [4, 27, 50, 73, 96];
+            const averageScore = pointsSource.length
+                ? Math.round(pointsSource.reduce((sum, item) => sum + (Number(item.success_percent) || 0), 0) / pointsSource.length)
+                : 0;
+            const averageY = yForScore(averageScore);
             if (!pointsSource.length) {
-                return { points: "0,92 100,92", areaPoints: "0,100 0,92 100,92 100,100", nodes: [] };
+                return {
+                    linePath: "M 4 92 L 96 92",
+                    nodes: [],
+                    ticks,
+                    verticalTicks,
+                    averageY,
+                    showAverage: false,
+                };
             }
             const lastIndex = Math.max(pointsSource.length - 1, 1);
             const nodes = pointsSource.map((item, index) => {
                 const score = Math.max(0, Math.min(100, Number(item.success_percent) || 0));
-                const x = Math.round((index / lastIndex) * 100);
-                const y = Math.round(92 - score * 0.78);
+                const x = pointsSource.length === 1 ? 50 : Math.round(4 + (index / lastIndex) * 92);
+                const y = yForScore(score);
                 return {
                     x,
                     y,
                     score: Math.round(score),
-                    status: item.disqualified ? "dq" : (item.passed ? "pass" : "fail"),
+                    date: item.ended_at,
+                    topic: item.topic_name || "General",
+                    level: item.level_name || "Assessment",
+                    status: item.disqualified ? "Disqualified" : (item.passed ? "Passed" : "Failed"),
                 };
             });
-            const points = nodes.map((item) => `${item.x},${item.y}`).join(" ");
+            const linePath = nodes.length === 1
+                ? `M ${nodes[0].x - 2} ${nodes[0].y} L ${nodes[0].x + 2} ${nodes[0].y}`
+                : linePathFor(nodes);
             return {
-                points,
-                areaPoints: `0,100 ${points} 100,100`,
+                linePath,
                 nodes,
+                ticks,
+                verticalTicks,
+                averageY,
+                showAverage: pointsSource.length > 1,
+            };
+        },
+        profileTrendWindow() {
+            const results = this.profileResultsChronological;
+            if (this.profileTrendRange === "all") return results;
+            if (this.profileTrendRange === "10a") return results.slice(-10);
+            const daysByRange = { "7d": 7, "30d": 30 };
+            const days = daysByRange[this.profileTrendRange] || 7;
+            const cutoff = new Date();
+            cutoff.setDate(cutoff.getDate() - (days - 1));
+            cutoff.setHours(0, 0, 0, 0);
+            return results.filter((item) => new Date(item.ended_at) >= cutoff);
+        },
+        profileTrendStats() {
+            const attempts = this.profileTrendWindow;
+            if (!attempts.length) {
+                return {
+                    latestScore: "-",
+                    averageScore: "-",
+                    medianScore: "-",
+                    bestScore: "-",
+                    deviationLabel: "-",
+                    lowScore: "-",
+                    rangeLabel: "-",
+                    attempts: 0,
+                    firstScore: "-",
+                    change: 0,
+                    changeLabel: "-",
+                    spread: 0,
+                };
+            }
+            const scores = attempts.map((item) => Math.round(Number(item.success_percent) || 0));
+            const sortedScores = scores.slice().sort((a, b) => a - b);
+            const latest = scores[scores.length - 1];
+            const best = Math.max(...scores);
+            const low = Math.min(...scores);
+            const average = Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
+            const middle = Math.floor(sortedScores.length / 2);
+            const median = sortedScores.length % 2
+                ? sortedScores[middle]
+                : Math.round((sortedScores[middle - 1] + sortedScores[middle]) / 2);
+            const variance = scores.reduce((sum, score) => sum + ((score - average) ** 2), 0) / scores.length;
+            const deviation = Math.round(Math.sqrt(variance));
+            const change = latest - scores[0];
+            const spread = best - low;
+            return {
+                latestScore: `${latest}%`,
+                averageScore: `${average}%`,
+                medianScore: `${median}%`,
+                bestScore: `${best}%`,
+                deviationLabel: `+/-${deviation}%`,
+                lowScore: `${low}%`,
+                rangeLabel: `${low}-${best}%`,
+                attempts: attempts.length,
+                firstScore: `${scores[0]}%`,
+                change,
+                changeLabel: `${change >= 0 ? "+" : ""}${change}%`,
+                spread,
             };
         },
         profileOutcomeBreakdown() {
             const results = this.profile?.my_results || [];
             const counts = [
-                { key: "pass", label: "Passed", count: 0, color: "#0f7a4f" },
-                { key: "fail", label: "Failed", count: 0, color: "#b42318" },
-                { key: "dq", label: "Disqualified", count: 0, color: "#9a5b21" },
+                { key: "pass", label: "Passed", count: 0 },
+                { key: "fail", label: "Failed", count: 0 },
+                { key: "dq", label: "Disqualified", count: 0 },
             ];
             for (const item of results) {
                 if (item.disqualified) counts[2].count += 1;
@@ -443,24 +585,6 @@ createApp({
             }
             const total = Math.max(counts.reduce((sum, item) => sum + item.count, 0), 1);
             return counts.map((item) => ({ ...item, percent: Math.round((item.count / total) * 100) }));
-        },
-        profileOutcomeDonutStyle() {
-            const breakdown = this.profileOutcomeBreakdown;
-            const countTotal = breakdown.reduce((sum, item) => sum + item.count, 0);
-            if (!countTotal) {
-                return { background: "conic-gradient(rgba(203, 213, 225, 0.72) 0% 100%)" };
-            }
-            let cursor = 0;
-            const stops = breakdown
-                .map((item, index) => {
-                    const start = cursor;
-                    cursor = index === breakdown.length - 1 ? 100 : cursor + (item.count / countTotal) * 100;
-                    return `${item.color} ${start}% ${cursor}%`;
-                })
-                .join(", ");
-            return {
-                background: `conic-gradient(${stops || "rgba(203, 213, 225, 0.7) 0% 100%"})`,
-            };
         },
         profileSkillMap() {
             return this.profileTopicStats.map((skill) => ({
@@ -603,6 +727,29 @@ createApp({
             this.error = "";
             this.success = "";
         },
+        initTheme() {
+            let stored = null;
+            try {
+                stored = window.localStorage.getItem("assessment-platform-theme");
+            } catch (_err) {
+                stored = null;
+            }
+            const systemDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            this.theme = stored === "dark" || stored === "light" ? stored : (systemDark ? "dark" : "light");
+            this.applyTheme();
+        },
+        applyTheme() {
+            document.documentElement.dataset.theme = this.theme;
+        },
+        toggleTheme() {
+            this.theme = this.theme === "dark" ? "light" : "dark";
+            try {
+                window.localStorage.setItem("assessment-platform-theme", this.theme);
+            } catch (_err) {
+                // The visual theme still applies for this session if persistence is unavailable.
+            }
+            this.applyTheme();
+        },
         formatDate(value) {
             if (!value) return "-";
             try {
@@ -610,6 +757,167 @@ createApp({
             } catch (_err) {
                 return String(value);
             }
+        },
+        formatPercent(value, digits = 2) {
+            const number = Number(value);
+            if (!Number.isFinite(number)) return "-";
+            return `${number.toFixed(digits)}%`;
+        },
+        profileTooltipEvents(content) {
+            const text = String(content || "").trim();
+            return {
+                mouseenter: (event) => this.showProfileTooltip(event, text),
+                mousemove: (event) => this.moveProfileTooltip(event),
+                mouseleave: () => this.hideProfileTooltip(),
+                focus: (event) => this.showProfileTooltip(event, text),
+                blur: () => this.hideProfileTooltip(),
+            };
+        },
+        showProfileTooltip(event, text) {
+            if (!text) return;
+            this.profileTooltip.text = text;
+            this.profileTooltip.visible = true;
+            this.positionProfileTooltip(event);
+        },
+        moveProfileTooltip(event) {
+            if (!this.profileTooltip.visible) return;
+            this.positionProfileTooltip(event);
+        },
+        hideProfileTooltip() {
+            this.profileTooltip.visible = false;
+        },
+        positionProfileTooltip(event) {
+            const offset = 14;
+            const width = 320;
+            const lineCount = String(this.profileTooltip.text || "").split("\n").length;
+            const height = Math.min(260, 28 + lineCount * 19);
+            const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 1200;
+            const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+            let sourceX = Number(event?.clientX);
+            let sourceY = Number(event?.clientY);
+            if (!Number.isFinite(sourceX) || !Number.isFinite(sourceY)) {
+                const rect = event?.currentTarget?.getBoundingClientRect?.();
+                sourceX = rect ? rect.left + Math.min(rect.width, 160) : 24;
+                sourceY = rect ? rect.top + Math.min(rect.height, 24) : 24;
+            }
+            let x = sourceX + offset;
+            let y = sourceY + offset;
+            if (x + width > viewportWidth - 12) x = sourceX - width - offset;
+            if (y + height > viewportHeight - 12) y = sourceY - height - offset;
+            this.profileTooltip.x = Math.max(12, Math.round(x));
+            this.profileTooltip.y = Math.max(12, Math.round(y));
+        },
+        profileOverallHoverTitle() {
+            const breakdown = this.profileOutcomeBreakdown;
+            const passed = breakdown.find((item) => item.key === "pass")?.count || 0;
+            const failed = breakdown.find((item) => item.key === "fail")?.count || 0;
+            const disqualified = breakdown.find((item) => item.key === "dq")?.count || 0;
+            return [
+                `Completed attempts: ${this.profileStats.testsDone}`,
+                `Passed: ${passed}`,
+                `Failed: ${failed}`,
+                `Disqualified: ${disqualified}`,
+                `Overall pass rate: ${this.formatPercent(this.profileStats.successRate, 2)}`,
+            ].join("\n");
+        },
+        profileOutcomeHoverTitle(item) {
+            const total = Math.max(this.profileOutcomeBreakdown.reduce((sum, entry) => sum + entry.count, 0), 1);
+            return [
+                `${item.label}`,
+                `${item.count} of ${total} completed attempts`,
+                `${item.percent}% of all outcomes`,
+                item.key === "dq" ? "Disqualified attempts are separated from standard failed attempts." : "Outcome mix is calculated from all completed attempts.",
+            ].join("\n");
+        },
+        profileSkillHoverTitle(skill) {
+            return [
+                `${skill.topic}`,
+                `Attempts: ${skill.attempts}`,
+                `Pass rate: ${skill.passRate}%`,
+                `Average score: ${skill.avgScore}%`,
+                `Latest score: ${skill.latestScore}%`,
+                `Best score: ${skill.best}%`,
+                `Passed / failed / disqualified: ${skill.passed} / ${skill.failed} / ${skill.disqualified}`,
+                `Last attempt: ${this.formatDate(skill.lastAt)}`,
+            ].join("\n");
+        },
+        profileTrendMetricTitle(metric) {
+            const stats = this.profileTrendStats;
+            if (!stats.attempts) return `No attempts in ${this.profileTrendRangeLabel}.`;
+            const details = {
+                latest: [
+                    `Latest selected attempt: ${stats.latestScore}`,
+                    `First selected attempt: ${stats.firstScore}`,
+                    `Net change: ${stats.changeLabel}`,
+                ],
+                average: [
+                    `Mean score across ${stats.attempts} selected attempts: ${stats.averageScore}`,
+                    `Median score: ${stats.medianScore}`,
+                    `Deviation: ${stats.deviationLabel}`,
+                ],
+                median: [
+                    `Middle score across ${stats.attempts} selected attempts: ${stats.medianScore}`,
+                    `Average score: ${stats.averageScore}`,
+                    `Range: ${stats.rangeLabel}`,
+                ],
+                best: [
+                    `Highest selected score: ${stats.bestScore}`,
+                    `Lowest selected score: ${stats.lowScore}`,
+                    `Spread: ${stats.spread}%`,
+                ],
+                deviation: [
+                    `Score stability across ${stats.attempts} selected attempts: ${stats.deviationLabel}`,
+                    "Lower deviation means attempts are more consistent.",
+                    `Range: ${stats.rangeLabel}`,
+                ],
+                range: [
+                    `Lowest to highest selected score: ${stats.rangeLabel}`,
+                    `Spread: ${stats.spread}%`,
+                    `Attempts included: ${stats.attempts}`,
+                ],
+            };
+            return [`${this.profileTrendRangeLabel}`, ...(details[metric] || [])].join("\n");
+        },
+        profileTrendChartHoverTitle() {
+            const stats = this.profileTrendStats;
+            if (!stats.attempts) return `No score history in ${this.profileTrendRangeLabel}.`;
+            return [
+                `${this.profileTrendRangeLabel}`,
+                `Attempts: ${stats.attempts}`,
+                `First / latest: ${stats.firstScore} -> ${stats.latestScore}`,
+                `Net change: ${stats.changeLabel}`,
+                `Average / median: ${stats.averageScore} / ${stats.medianScore}`,
+                `Best / low: ${stats.bestScore} / ${stats.lowScore}`,
+                `Deviation: ${stats.deviationLabel}`,
+            ].join("\n");
+        },
+        profileTrendPointTitle(point) {
+            return [
+                `${point.topic} | ${point.level}`,
+                `Score: ${point.score}%`,
+                `Status: ${point.status}`,
+                `Completed: ${this.formatDate(point.date)}`,
+            ].join("\n");
+        },
+        profileResultHoverTitle(item) {
+            const percent = Number.isFinite(Number(item?.success_percent)) ? this.formatPercent(item.success_percent, 2) : "-";
+            return [
+                `${item.topic_name || "General"} | ${item.level_name || "Assessment"}`,
+                `Attempt ID: ${item.attempt_id || "-"}`,
+                `Status: ${this.resultStatusText(item)}`,
+                `Score: ${this.scoreLabel(item)} (${percent})`,
+                `Completed: ${this.formatDate(item.ended_at)}`,
+            ].join("\n");
+        },
+        profileWeekDayTitle(day) {
+            const weekAttempts = Math.max(Number(this.profileWeekSummary.attempts) || 0, 1);
+            const share = Math.round((Number(day.attempts) || 0) / weekAttempts * 100);
+            return [
+                `${day.label}${day.isToday ? " (today)" : ""}`,
+                `Attempts: ${day.attempts} (${share}% of this week)`,
+                `Average score: ${day.avgScore}%`,
+                `Passed / failed / disqualified: ${day.passed} / ${day.failed} / ${day.disqualified}`,
+            ].join("\n");
         },
         userInitials(username) {
             const text = String(username || "").trim();
@@ -626,9 +934,8 @@ createApp({
                 hash |= 0;
             }
             const hue = Math.abs(hash) % 360;
-            const nextHue = (hue + 32) % 360;
             return {
-                background: `linear-gradient(135deg, hsl(${hue} 70% 56%), hsl(${nextHue} 70% 44%))`,
+                backgroundColor: `hsl(${hue} 30% 42%)`,
             };
         },
         toggleProfileMenu() {
@@ -679,7 +986,7 @@ createApp({
         lastCommentLabel(testId) {
             const comments = this.dashboard.comments_by_test[testId] || [];
             if (!comments.length) return "";
-            return `Last comment ${this.formatDate(comments[0].created_at)}`;
+            return `Last note ${this.formatDate(comments[0].created_at)}`;
         },
         async openResults(test) {
             this.clearNotices();
@@ -755,7 +1062,7 @@ createApp({
             this.clearNotices();
             const selectedTest = this.safeTestForSession(test);
             if (!selectedTest.id) {
-                this.error = "Select a test from the dashboard.";
+                this.error = "Select a test from the tests page.";
                 return;
             }
             this.resetTestSession();
@@ -784,7 +1091,7 @@ createApp({
             this.clearNotices();
             const selectedTest = this.safeTestForSession(test);
             if (!selectedTest.id) {
-                this.error = "Select a test from the dashboard.";
+                this.error = "Select a test from the tests page.";
                 return;
             }
             this.resetTestSession();
@@ -1825,6 +2132,7 @@ createApp({
         },
         async setView(view, fromPopState = false) {
             this.closeProfileMenu();
+            this.hideProfileTooltip();
             if (view === "admin" && !this.isAdmin) {
                 this.error = "Admin access required.";
                 return;
@@ -1847,7 +2155,7 @@ createApp({
                     this.view = "dashboard";
                     window.history.replaceState({}, "", "/dashboard");
                     await this.loadDashboard();
-                    this.error = "Start a test from the dashboard.";
+                    this.error = "Start a test from the tests page.";
                 }
                 return;
             }
@@ -1939,7 +2247,7 @@ createApp({
         async postComment(testConfigId) {
             const content = (this.commentDrafts[testConfigId] || "").trim();
             if (!content) {
-                this.error = "Comment cannot be empty.";
+                this.error = "Note cannot be empty.";
                 return;
             }
             this.clearNotices();
@@ -1947,7 +2255,7 @@ createApp({
             try {
                 await this.request("POST", `/webapi/community/comments/${testConfigId}`, { content });
                 this.commentDrafts[testConfigId] = "";
-                this.success = "Comment posted.";
+                this.success = "Note posted.";
                 await this.loadDashboard();
             } catch (error) {
                 this.error = error.message;
@@ -2140,6 +2448,7 @@ createApp({
         },
     },
     async mounted() {
+        this.initTheme();
         window.addEventListener("popstate", async () => {
             if (this.testSession.active && !this.testSession.result) {
                 await this.reportTestViolation("browser_navigation");

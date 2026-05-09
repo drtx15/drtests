@@ -453,9 +453,18 @@ createApp({
             const plotHeight = plotBottom - plotTop;
             const linePathFor = (items) => items.map((item, index) => `${index ? "L" : "M"} ${item.x} ${item.y}`).join(" ");
             const pointsSource = this.profileTrendWindow;
-            const scores = pointsSource.map((item) => Math.max(0, Math.min(100, Number(item.success_percent) || 0)));
-            const rawMin = scores.length ? Math.min(...scores) : 0;
-            const rawMax = scores.length ? Math.max(...scores) : 100;
+            const cleanPercent = (value) => Math.max(0, Math.min(100, Number(value) || 0));
+            const passingPercentFor = (item) => {
+                const value = Number(item?.passing_percent);
+                return Number.isFinite(value) && value > 0 ? cleanPercent(value) : null;
+            };
+            const scores = pointsSource.map((item) => cleanPercent(item.success_percent));
+            const thresholds = pointsSource
+                .map((item) => passingPercentFor(item))
+                .filter((value) => value !== null);
+            const domainValues = scores.concat(thresholds);
+            const rawMin = domainValues.length ? Math.min(...domainValues) : 0;
+            const rawMax = domainValues.length ? Math.max(...domainValues) : 100;
             const rawSpread = rawMax - rawMin;
             const padding = rawSpread < 18 ? 10 : Math.ceil(rawSpread * 0.1);
             let domainMin = Math.max(0, Math.floor((rawMin - padding) / 5) * 5);
@@ -484,17 +493,23 @@ createApp({
                     verticalTicks,
                     averageY,
                     showAverage: false,
+                    thresholdPath: "",
+                    showThreshold: false,
+                    thresholdLabel: "",
+                    thresholdLabelY: 0,
                 };
             }
             const lastIndex = Math.max(pointsSource.length - 1, 1);
             const nodes = pointsSource.map((item, index) => {
-                const score = Math.max(0, Math.min(100, Number(item.success_percent) || 0));
+                const score = cleanPercent(item.success_percent);
+                const threshold = passingPercentFor(item);
                 const x = pointsSource.length === 1 ? 50 : Math.round(4 + (index / lastIndex) * 92);
                 const y = yForScore(score);
                 return {
                     x,
                     y,
                     score: Math.round(score),
+                    threshold: threshold === null ? null : Math.round(threshold),
                     date: item.ended_at,
                     topic: item.topic_name || "General",
                     level: item.level_name || "Assessment",
@@ -504,6 +519,13 @@ createApp({
             const linePath = nodes.length === 1
                 ? `M ${nodes[0].x - 2} ${nodes[0].y} L ${nodes[0].x + 2} ${nodes[0].y}`
                 : linePathFor(nodes);
+            const thresholdNodes = nodes
+                .filter((point) => point.threshold !== null)
+                .map((point) => ({ x: point.x, y: yForScore(point.threshold), threshold: point.threshold }));
+            const thresholdPath = thresholdNodes.length === 1
+                ? `M ${thresholdNodes[0].x - 2} ${thresholdNodes[0].y} L ${thresholdNodes[0].x + 2} ${thresholdNodes[0].y}`
+                : linePathFor(thresholdNodes);
+            const latestThreshold = thresholdNodes.length ? thresholdNodes[thresholdNodes.length - 1] : null;
             return {
                 linePath,
                 nodes,
@@ -511,6 +533,10 @@ createApp({
                 verticalTicks,
                 averageY,
                 showAverage: pointsSource.length > 1,
+                thresholdPath,
+                showThreshold: thresholdNodes.length > 0,
+                thresholdLabel: latestThreshold ? `Pass ${latestThreshold.threshold}%` : "",
+                thresholdLabelY: latestThreshold ? latestThreshold.y : 0,
             };
         },
         profileTrendWindow() {
@@ -535,6 +561,7 @@ createApp({
                     deviationLabel: "-",
                     lowScore: "-",
                     rangeLabel: "-",
+                    passingThresholdLabel: "-",
                     attempts: 0,
                     firstScore: "-",
                     change: 0,
@@ -556,6 +583,15 @@ createApp({
             const deviation = Math.round(Math.sqrt(variance));
             const change = latest - scores[0];
             const spread = best - low;
+            const thresholds = attempts
+                .map((item) => Number(item.passing_percent))
+                .filter((value) => Number.isFinite(value) && value > 0)
+                .map((value) => Math.round(Math.max(0, Math.min(100, value))));
+            const lowThreshold = thresholds.length ? Math.min(...thresholds) : 0;
+            const highThreshold = thresholds.length ? Math.max(...thresholds) : 0;
+            const passingThresholdLabel = thresholds.length
+                ? (lowThreshold === highThreshold ? `${lowThreshold}%` : `${lowThreshold}-${highThreshold}%`)
+                : "-";
             return {
                 latestScore: `${latest}%`,
                 averageScore: `${average}%`,
@@ -564,6 +600,7 @@ createApp({
                 deviationLabel: `+/-${deviation}%`,
                 lowScore: `${low}%`,
                 rangeLabel: `${low}-${best}%`,
+                passingThresholdLabel,
                 attempts: attempts.length,
                 firstScore: `${scores[0]}%`,
                 change,
@@ -758,6 +795,14 @@ createApp({
                 return String(value);
             }
         },
+        formatDateOnly(value) {
+            if (!value) return "-";
+            try {
+                return new Date(value).toLocaleDateString();
+            } catch (_err) {
+                return String(value).split(",")[0] || String(value);
+            }
+        },
         formatPercent(value, digits = 2) {
             const number = Number(value);
             if (!Number.isFinite(number)) return "-";
@@ -888,26 +933,30 @@ createApp({
                 `Net change: ${stats.changeLabel}`,
                 `Average / median: ${stats.averageScore} / ${stats.medianScore}`,
                 `Best / low: ${stats.bestScore} / ${stats.lowScore}`,
+                stats.passingThresholdLabel !== "-" ? `Passing threshold: ${stats.passingThresholdLabel}` : "",
                 `Deviation: ${stats.deviationLabel}`,
-            ].join("\n");
+            ].filter(Boolean).join("\n");
         },
         profileTrendPointTitle(point) {
             return [
                 `${point.topic} | ${point.level}`,
                 `Score: ${point.score}%`,
+                point.threshold !== null ? `Passing threshold: ${point.threshold}%` : "",
                 `Status: ${point.status}`,
                 `Completed: ${this.formatDate(point.date)}`,
-            ].join("\n");
+            ].filter(Boolean).join("\n");
         },
         profileResultHoverTitle(item) {
             const percent = Number.isFinite(Number(item?.success_percent)) ? this.formatPercent(item.success_percent, 2) : "-";
+            const threshold = Number(item?.passing_percent);
             return [
                 `${item.topic_name || "General"} | ${item.level_name || "Assessment"}`,
                 `Attempt ID: ${item.attempt_id || "-"}`,
                 `Status: ${this.resultStatusText(item)}`,
                 `Score: ${this.scoreLabel(item)} (${percent})`,
+                Number.isFinite(threshold) && threshold > 0 ? `Passing threshold: ${this.formatPercent(threshold, 0)}` : "",
                 `Completed: ${this.formatDate(item.ended_at)}`,
-            ].join("\n");
+            ].filter(Boolean).join("\n");
         },
         profileWeekDayTitle(day) {
             const weekAttempts = Math.max(Number(this.profileWeekSummary.attempts) || 0, 1);

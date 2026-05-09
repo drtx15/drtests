@@ -668,12 +668,12 @@
                                     v-on="profileTooltipEvents(profileSkillHoverTitle(skill))"
                                     tabindex="0"
                                 >
-                                    <div class="profile-skill-head">
-                                        <div>
-                                            <span class="topic-badge" :data-topic="skill.topic">{{ skill.topic }}</span>
-                                            <small>{{ skill.attempts }} attempts | best {{ skill.best }}%</small>
-                                        </div>
-                                        <strong>{{ skill.passRate }}%</strong>
+                                    <div class="profile-skill-line">
+                                        <strong>{{ skill.topic }}</strong>
+                                        <span>{{ skill.passRate }}%</span>
+                                        <small>{{ skill.attempts }} attempts</small>
+                                        <small>avg {{ skill.avgScore }}%</small>
+                                        <small>best {{ skill.best }}%</small>
                                     </div>
                                     <div class="profile-skill-track">
                                         <span :style="{ width: `${skill.width}%` }"></span>
@@ -747,8 +747,20 @@
                                                     :y1="profileTrendChart.averageY"
                                                     :y2="profileTrendChart.averageY"
                                                 ></line>
+                                                <path
+                                                    v-if="profileTrendChart.showThreshold"
+                                                    class="trend-threshold-line"
+                                                    :d="profileTrendChart.thresholdPath"
+                                                ></path>
                                                 <path class="trend-line" :d="profileTrendChart.linePath"></path>
                                             </svg>
+                                            <span
+                                                v-if="profileTrendChart.showThreshold"
+                                                class="trend-threshold-label"
+                                                :style="{ top: `${profileTrendChart.thresholdLabelY}%` }"
+                                            >
+                                                {{ profileTrendChart.thresholdLabel }}
+                                            </span>
                                             <button
                                                 v-for="(point, index) in profileTrendChart.nodes"
                                                 :key="`trend-dot-${index}`"
@@ -780,15 +792,10 @@
                                             v-on="profileTooltipEvents(profileResultHoverTitle(item))"
                                             tabindex="0"
                                         >
-                                            <span class="profile-timeline-dot"></span>
-                                            <div>
-                                                <div class="profile-timeline-title">
-                                                    <span class="topic-badge" :data-topic="item.topic_name">{{ item.topic_name }}</span>
-                                                    <strong>{{ item.level_name }}</strong>
-                                                </div>
-                                                <small>{{ formatDate(item.ended_at) }}</small>
+                                            <div class="profile-trend-timeline-main">
+                                                <strong>{{ item.level_name }}</strong>
+                                                <small>{{ item.topic_name }} | {{ formatDateOnly(item.ended_at) }}</small>
                                             </div>
-                                            <strong>{{ scoreLabel(item) }}</strong>
                                         </div>
                                     </div>
                                     <div class="profile-week-rail">

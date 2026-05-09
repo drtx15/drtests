@@ -629,6 +629,7 @@ textarea:focus {
 .dashboard-view {
     flex: 1;
     min-height: 0;
+    animation: dashboardPageEnter 240ms ease-out both;
 }
 
 .dashboard-grid {
@@ -637,6 +638,24 @@ textarea:focus {
     display: grid;
     grid-template-columns: 248px minmax(420px, 1fr) 310px;
     gap: 16px;
+}
+
+.dashboard-view .left-col,
+.dashboard-view .main-col,
+.dashboard-view .side-col {
+    animation: dashboardColumnEnter 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.dashboard-view .left-col {
+    animation-delay: 40ms;
+}
+
+.dashboard-view .main-col {
+    animation-delay: 90ms;
+}
+
+.dashboard-view .side-col {
+    animation-delay: 130ms;
 }
 
 .left-col,
@@ -667,6 +686,22 @@ textarea:focus {
     padding: 0;
     background: transparent;
     border: 0;
+}
+
+.dashboard-view :is(.advanced-filter-panel, .leaderboard-panel, .performance-panel, .activity-panel) {
+    animation: dashboardPanelEnter 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.dashboard-view .leaderboard-panel {
+    animation-delay: 110ms;
+}
+
+.dashboard-view .performance-panel {
+    animation-delay: 160ms;
+}
+
+.dashboard-view .activity-panel {
+    animation-delay: 210ms;
 }
 
 .advanced-filter-panel {
@@ -797,6 +832,38 @@ textarea:focus {
     inset: 0 auto 0 0;
     width: 3px;
     background: var(--primary);
+}
+
+.dashboard-view .test-card {
+    animation: dashboardRowEnter 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.dashboard-view .test-card:nth-of-type(1) {
+    animation-delay: 90ms;
+}
+
+.dashboard-view .test-card:nth-of-type(2) {
+    animation-delay: 130ms;
+}
+
+.dashboard-view .test-card:nth-of-type(3) {
+    animation-delay: 170ms;
+}
+
+.dashboard-view .test-card:nth-of-type(4) {
+    animation-delay: 210ms;
+}
+
+.dashboard-view .test-card:nth-of-type(5) {
+    animation-delay: 250ms;
+}
+
+.dashboard-view .test-card:nth-of-type(6) {
+    animation-delay: 290ms;
+}
+
+.dashboard-view .test-card:nth-of-type(n + 7) {
+    animation-delay: 330ms;
 }
 
 .test-top {
@@ -977,11 +1044,14 @@ textarea:focus {
 .progress-track span,
 .profile-skill-track span,
 .profile-week-bar-track span {
+    position: relative;
+    overflow: hidden;
     display: block;
     height: 100%;
     min-width: 4px;
     border-radius: inherit;
     background: var(--primary);
+    transform-origin: left center;
 }
 
 .quick-stats {
@@ -991,8 +1061,97 @@ textarea:focus {
     margin-top: 10px;
 }
 
+.dashboard-view .progress-track {
+    --ambient-color: var(--primary);
+    position: relative;
+    isolation: isolate;
+}
+
+.dashboard-view .progress-track::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+        105deg,
+        transparent 0%,
+        transparent 38%,
+        color-mix(in srgb, var(--ambient-color) 74%, transparent) 50%,
+        transparent 62%,
+        transparent 100%
+    );
+    background-size: 240% 100%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: profileOutlineRun 5.8s linear 700ms infinite;
+}
+
+.dashboard-view .progress-track span {
+    --ambient-color: var(--primary);
+    background-color: var(--ambient-color);
+    background-image: linear-gradient(
+        90deg,
+        var(--ambient-color) 0%,
+        color-mix(in srgb, var(--ambient-color) 76%, white) 48%,
+        var(--ambient-color) 100%
+    );
+    background-size: 220% 100%;
+    will-change: background-position, filter;
+    animation: profileProgressEnter 440ms cubic-bezier(0.2, 0.8, 0.2, 1) 160ms both,
+        profileProgressFlow 4.8s linear 820ms infinite,
+        profileProgressBreath 5.4s ease-in-out 920ms infinite;
+}
+
+.dashboard-view .progress-track span::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+    opacity: 0;
+    transform: translateX(-120%);
+    animation: profileProgressSheen 4.2s ease-in-out 900ms infinite;
+}
+
 .quick-stats div {
     padding: 10px;
+}
+
+.dashboard-view .quick-stats div,
+.dashboard-view :is(.leaderboard-row, .activity-item) {
+    animation: dashboardRowEnter 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.dashboard-view .quick-stats div:nth-child(1),
+.dashboard-view :is(.leaderboard-row, .activity-item):nth-child(1) {
+    animation-delay: 160ms;
+}
+
+.dashboard-view .quick-stats div:nth-child(2),
+.dashboard-view :is(.leaderboard-row, .activity-item):nth-child(2) {
+    animation-delay: 200ms;
+}
+
+.dashboard-view .quick-stats div:nth-child(3),
+.dashboard-view :is(.leaderboard-row, .activity-item):nth-child(3) {
+    animation-delay: 240ms;
+}
+
+.dashboard-view :is(.leaderboard-row, .activity-item):nth-child(4) {
+    animation-delay: 280ms;
+}
+
+.dashboard-view :is(.leaderboard-row, .activity-item):nth-child(5) {
+    animation-delay: 320ms;
+}
+
+.dashboard-view :is(.leaderboard-row, .activity-item):nth-child(n + 6) {
+    animation-delay: 360ms;
 }
 
 .quick-stats strong {
@@ -1051,6 +1210,58 @@ textarea:focus {
     font-weight: 700;
 }
 
+@keyframes dashboardPageEnter {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes dashboardColumnEnter {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes dashboardPanelEnter {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes dashboardRowEnter {
+    from {
+        opacity: 0;
+        transform: translateY(5px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dashboard-view,
+    .dashboard-view *,
+    .dashboard-view *::before,
+    .dashboard-view *::after {
+        animation: none !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
 .avatar {
     width: 34px;
     height: 34px;
@@ -1082,6 +1293,35 @@ textarea:focus {
     grid-template-rows: minmax(0, 1fr);
     gap: 12px;
     overflow: hidden;
+    animation: profilePageEnter 260ms ease-out both;
+}
+
+.profile-page .profile-hero-panel,
+.profile-page .profile-trend-panel {
+    animation: profilePanelEnter 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.profile-page .profile-trend-panel {
+    animation-delay: 70ms;
+}
+
+.profile-page .profile-sidebar-section,
+.profile-page .profile-trend-main,
+.profile-page .profile-trend-recent {
+    animation: profileContentEnter 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.profile-page .profile-sidebar-section:nth-of-type(2) {
+    animation-delay: 90ms;
+}
+
+.profile-page .profile-sidebar-section:nth-of-type(3),
+.profile-page .profile-trend-main {
+    animation-delay: 140ms;
+}
+
+.profile-page .profile-trend-recent {
+    animation-delay: 190ms;
 }
 
 .test-start-panel,
@@ -1454,11 +1694,14 @@ textarea:focus {
 }
 
 .profile-overall-track span {
+    position: relative;
+    overflow: hidden;
     display: block;
     width: var(--overall-width);
     height: 100%;
     border-radius: inherit;
     background: var(--primary);
+    transform-origin: left center;
 }
 
 .profile-analytics-grid {
@@ -1764,6 +2007,15 @@ textarea:focus {
     vector-effect: non-scaling-stroke;
 }
 
+.profile-trend-chart .trend-threshold-line {
+    fill: none;
+    stroke: var(--ok);
+    stroke-width: 1.15;
+    opacity: 0.92;
+    vector-effect: non-scaling-stroke;
+    animation: profileThresholdEnter 420ms ease-out 300ms both;
+}
+
 .profile-trend-chart .trend-line {
     fill: none;
     stroke: var(--primary);
@@ -1771,6 +2023,22 @@ textarea:focus {
     stroke-linecap: round;
     stroke-linejoin: round;
     vector-effect: non-scaling-stroke;
+    animation: profileTrendEnter 420ms ease-out 220ms both;
+}
+
+.trend-threshold-label {
+    position: absolute;
+    right: 8px;
+    z-index: 1;
+    transform: translateY(-50%);
+    border: 1px solid var(--ok-border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--ok);
+    padding: 2px 5px;
+    font-size: 11px;
+    font-weight: 700;
+    pointer-events: none;
 }
 
 .trend-dot {
@@ -1784,6 +2052,7 @@ textarea:focus {
     background: var(--surface);
     padding: 0;
     transform: translate(-50%, -50%);
+    animation: profileDotEnter 320ms ease-out 680ms both;
 }
 
 .trend-dot:hover,
@@ -1819,11 +2088,11 @@ textarea:focus {
 .profile-trend-timeline-item {
     min-width: 0;
     display: grid;
-    grid-template-columns: 10px minmax(0, 1fr) auto;
-    gap: 8px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
     align-items: center;
     border-bottom: 1px solid var(--line);
-    padding: 6px 0;
+    padding: 7px 0;
     transition: background-color 140ms ease, border-color 140ms ease;
 }
 
@@ -1831,14 +2100,23 @@ textarea:focus {
     border-bottom: 0;
 }
 
-.profile-trend-timeline-item > strong {
-    justify-self: end;
-    font-size: 12px;
-}
-
 .profile-trend-timeline-item small {
     color: var(--muted);
     font-size: 11px;
+}
+
+.profile-trend-timeline-main {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+}
+
+.profile-trend-timeline-main > strong {
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .profile-outcome-body {
@@ -1871,7 +2149,10 @@ textarea:focus {
 }
 
 .profile-outcome-stack span {
+    position: relative;
+    overflow: hidden;
     min-width: 0;
+    transform-origin: left center;
 }
 
 .profile-outcome-stack .pass,
@@ -1940,6 +2221,8 @@ textarea:focus {
 }
 
 .profile-outcome-row > span {
+    position: relative;
+    overflow: hidden;
     width: 10px;
     height: 10px;
     border-radius: 50%;
@@ -1959,26 +2242,298 @@ textarea:focus {
 
 .profile-skill-row {
     display: grid;
-    gap: 7px;
+    gap: 5px;
     padding: 9px 10px;
 }
 
-.profile-skill-head {
+.profile-skill-line {
     display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    align-items: center;
-}
-
-.profile-skill-head > div {
     min-width: 0;
-    display: grid;
-    gap: 5px;
+    gap: 6px;
+    align-items: center;
+    overflow: hidden;
+    white-space: nowrap;
 }
 
-.profile-skill-head small {
+.profile-skill-line strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.profile-skill-line span,
+.profile-skill-line small {
+    flex: 0 0 auto;
     color: var(--muted);
     font-size: 12px;
+    font-weight: 650;
+}
+
+.profile-skill-line span {
+    color: var(--text);
+}
+
+.profile-skill-line > * + *::before {
+    content: "|";
+    margin-right: 6px;
+    color: var(--line-strong);
+    font-weight: 400;
+}
+
+.profile-sidebar-section .profile-skill-track {
+    height: 5px;
+}
+
+.profile-page :is(.topic-badge, .role-badge, .result-chip, .meta-chip, .you-badge, .profile-trend-pill),
+.profile-page .trend-threshold-label {
+    --ambient-color: var(--primary);
+    --ambient-outline-delay: 0ms;
+    overflow: hidden;
+    isolation: isolate;
+    will-change: filter;
+    animation: profileBadgeBreath 5.8s ease-in-out 900ms infinite;
+}
+
+.profile-page :is(.topic-badge, .role-badge, .result-chip, .meta-chip, .you-badge, .profile-trend-pill) {
+    position: relative;
+}
+
+.profile-page :is(.profile-trend-pill.up, .result-chip.pass, .meta-chip.meta-pass),
+.profile-page .trend-threshold-label {
+    --ambient-color: var(--ok);
+}
+
+.profile-page :is(.profile-trend-pill.down, .result-chip.fail, .result-chip.dq) {
+    --ambient-color: var(--danger);
+}
+
+.profile-page :is(.topic-badge, .role-badge, .result-chip, .meta-chip, .you-badge, .profile-trend-pill)::after,
+.profile-page .trend-threshold-label::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+        105deg,
+        transparent 0%,
+        transparent 38%,
+        color-mix(in srgb, var(--ambient-color) 72%, transparent) 50%,
+        transparent 62%,
+        transparent 100%
+    );
+    background-size: 230% 100%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    will-change: background-position, opacity;
+    animation: profileOutlineRun 5.2s linear var(--ambient-outline-delay) infinite;
+}
+
+.profile-page :is(.profile-overall-track, .profile-skill-track, .profile-week-bar-track, .profile-outcome-stack) {
+    --ambient-color: var(--primary);
+    position: relative;
+    isolation: isolate;
+}
+
+.profile-page :is(.profile-overall-track, .profile-skill-track, .profile-week-bar-track, .profile-outcome-stack)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+        105deg,
+        transparent 0%,
+        transparent 38%,
+        color-mix(in srgb, var(--ambient-color) 74%, transparent) 50%,
+        transparent 62%,
+        transparent 100%
+    );
+    background-size: 240% 100%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: profileOutlineRun 5.8s linear 700ms infinite;
+}
+
+.profile-page :is(.profile-overall-track span, .profile-skill-track span, .profile-week-bar-track span, .profile-outcome-stack span, .profile-outcome-row > span) {
+    --ambient-color: var(--primary);
+    background-color: var(--ambient-color);
+    background-image: linear-gradient(
+        90deg,
+        var(--ambient-color) 0%,
+        color-mix(in srgb, var(--ambient-color) 76%, white) 48%,
+        var(--ambient-color) 100%
+    );
+    background-size: 220% 100%;
+    will-change: background-position, filter;
+    animation: profileProgressEnter 440ms cubic-bezier(0.2, 0.8, 0.2, 1) 160ms both,
+        profileProgressFlow 4.8s linear 820ms infinite,
+        profileProgressBreath 5.4s ease-in-out 920ms infinite;
+}
+
+.profile-page :is(.profile-overall-track span, .profile-skill-track span, .profile-week-bar-track span, .profile-outcome-stack span, .profile-outcome-row > span)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+    opacity: 0;
+    transform: translateX(-120%);
+    animation: profileProgressSheen 4.2s ease-in-out 900ms infinite;
+}
+
+.profile-page :is(.profile-outcome-stack .pass, .profile-outcome-row.pass > span) {
+    --ambient-color: var(--ok);
+}
+
+.profile-page :is(.profile-outcome-stack .fail, .profile-outcome-row.fail > span) {
+    --ambient-color: var(--danger);
+}
+
+.profile-page :is(.profile-outcome-stack .dq, .profile-outcome-row.dq > span) {
+    --ambient-color: var(--warn);
+}
+
+@keyframes profilePageEnter {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes profilePanelEnter {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes profileContentEnter {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes profileTrendEnter {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes profileThresholdEnter {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 0.92;
+    }
+}
+
+@keyframes profileDotEnter {
+    from {
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(0.72);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+    }
+}
+
+@keyframes profileBadgeBreath {
+    0%,
+    100% {
+        filter: brightness(1) saturate(1);
+    }
+    50% {
+        filter: brightness(1.035) saturate(1.08);
+    }
+}
+
+@keyframes profileOutlineRun {
+    from {
+        background-position: 160% 0;
+    }
+    to {
+        background-position: -80% 0;
+    }
+}
+
+@keyframes profileProgressEnter {
+    from {
+        opacity: 0.65;
+        transform: scaleX(0);
+    }
+    to {
+        opacity: 1;
+        transform: scaleX(1);
+    }
+}
+
+@keyframes profileProgressFlow {
+    from {
+        background-position: 120% 0;
+    }
+    to {
+        background-position: -120% 0;
+    }
+}
+
+@keyframes profileProgressBreath {
+    0%,
+    100% {
+        filter: brightness(1) saturate(1);
+    }
+    50% {
+        filter: brightness(1.04) saturate(1.1);
+    }
+}
+
+@keyframes profileProgressSheen {
+    0%,
+    42% {
+        transform: translateX(-120%);
+        opacity: 0;
+    }
+    54% {
+        opacity: 0.78;
+    }
+    66%,
+    100% {
+        transform: translateX(120%);
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .profile-page,
+    .profile-page *,
+    .profile-page *::before,
+    .profile-page *::after {
+        animation: none !important;
+        transition-duration: 0.01ms !important;
+    }
 }
 
 .profile-timeline {

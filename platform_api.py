@@ -678,6 +678,7 @@ class SocialResultOut(BaseModel):
     username: str
     topic_name: str
     level_name: str
+    passing_percent: float
     score: int
     total_questions: int
     max_score: int
@@ -868,6 +869,7 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
                 username=user.username,
                 topic_name=config.topic_name,
                 level_name=config.level_name,
+                passing_percent=config.passing_percent,
                 score=attempt.score,
                 total_questions=attempt.total_questions,
                 max_score=total,
@@ -1946,6 +1948,7 @@ def social_test_results(
                 test_config_id=config.id,
                 topic_name=config.topic_name,
                 level_name=config.level_name,
+                passing_percent=config.passing_percent,
                 score=attempt.score,
                 total_questions=attempt.total_questions,
                 max_score=total,

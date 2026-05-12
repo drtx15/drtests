@@ -1,21 +1,38 @@
+from __future__ import annotations
+
 import datetime as dt
+import csv
 import hashlib
+import io
 import json
+import math
 import os
+import re
 import secrets
 import smtplib
+import uuid
+import xml.etree.ElementTree as ET
 from email.message import EmailMessage
 from enum import Enum
+from html.parser import HTMLParser
 from typing import Annotated
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import jwt
 from env_loader import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, delete, func, inspect, or_, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+try:
+    from minio import Minio
+    from minio.error import S3Error
+except Exception:  # pragma: no cover - optional until MinIO is configured in an environment
+    Minio = None
+    S3Error = Exception
 
 
 load_dotenv()
@@ -65,6 +82,37 @@ SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_SENDER = os.getenv("SMTP_SENDER", SMTP_USERNAME or "noreply@example.com")
+PROFILE_PICTURE_MAX_BYTES = 2 * 1024 * 1024
+PROFILE_PICTURE_WEB_PREFIX = "/static/uploads/profile-pictures/"
+PROFILE_PICTURE_DIR = os.path.join("static", "uploads", "profile-pictures")
+PROFILE_PICTURE_CONTENT_TYPES = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+}
+LEARNING_ASSET_MAX_BYTES = int(os.getenv("LEARNING_ASSET_MAX_BYTES", str(500 * 1024 * 1024)))
+LEARNING_ASSET_WEB_PREFIX = "/static/uploads/learning-assets/"
+LEARNING_ASSET_DIR = os.getenv("LEARNING_ASSET_DIR", os.path.join("static", "uploads", "learning-assets"))
+LEARNING_ASSET_BUCKET = os.getenv("MINIO_BUCKET", "learning-assets")
+MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "")
+MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "")
+MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "")
+MINIO_SECURE = os.getenv("MINIO_SECURE", "false").lower() in {"1", "true", "yes"}
+MINIO_PUBLIC_ENDPOINT = os.getenv("MINIO_PUBLIC_ENDPOINT", MINIO_ENDPOINT)
+MINIO_SIGNED_URL_SECONDS = int(os.getenv("MINIO_SIGNED_URL_SECONDS", "900"))
+ALLOWED_LEARNING_ASSET_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "video/mp4",
+    "video/webm",
+    "application/pdf",
+    "text/plain",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
 
 engine = create_engine(DATABASE_URL, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
@@ -87,11 +135,82 @@ class AttemptStatus(str, Enum):
     FAILED = "failed"
 
 
+class TestConfigStatus(str, Enum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+
+
+class TestVersionStatus(str, Enum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    ARCHIVED = "archived"
+
+
 class QuestionType(str, Enum):
     TRUE_FALSE = "true_false"
     MULTIPLE_CHOICE = "multiple_choice"
     ONE_ANSWER = "one_answer"
     OPEN_QUESTION = "open_question"
+
+
+class AssessmentVisibility(str, Enum):
+    PUBLIC = "public"
+    ASSIGNMENT_ONLY = "assignment_only"
+    COURSE_GATED = "course_gated"
+    PRIVATE = "private"
+
+
+class AssignmentRecipientType(str, Enum):
+    USER = "user"
+    GROUP = "group"
+
+
+class CourseStatus(str, Enum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    ARCHIVED = "archived"
+
+
+class CourseVisibility(str, Enum):
+    PUBLIC = "public"
+    ASSIGNMENT_ONLY = "assignment_only"
+    PRIVATE = "private"
+
+
+class CourseBlockType(str, Enum):
+    RICH_TEXT = "rich_text"
+    IMAGE = "image"
+    VIDEO = "video"
+    FILE = "file"
+    LINK = "link"
+    ASSESSMENT = "assessment"
+
+
+class CourseGateType(str, Enum):
+    NONE = "none"
+    PRE_TEST = "pre_test"
+    INLINE = "inline"
+    FINAL = "final"
+    AFTER_COMPLETION = "after_completion"
+
+
+class LearningProgressStatus(str, Enum):
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    LOCKED = "locked"
+    FAILED = "failed"
+
+
+class LearningAssignmentTargetType(str, Enum):
+    COURSE = "course"
+    ASSESSMENT = "assessment"
+
+
+class AwardType(str, Enum):
+    CERTIFICATE = "certificate"
+    BADGE = "badge"
 
 
 class User(Base):
@@ -104,10 +223,14 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default=UserRole.USER.value)
     credits: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    profile_public: Mapped[bool] = mapped_column(Boolean, default=False)
+    profile_picture_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    show_public_awards: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
     attempts: Mapped[list["Attempt"]] = relationship(back_populates="user")
+    awards: Mapped[list["Award"]] = relationship(back_populates="user")
 
 
 class TestConfig(Base):
@@ -122,6 +245,22 @@ class TestConfig(Base):
     shuffle_options: Mapped[bool] = mapped_column(Boolean, default=True)
     max_cheat_violations: Mapped[int] = mapped_column(Integer, default=MAX_CHEAT_VIOLATIONS)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(20), default=TestConfigStatus.ACTIVE.value, index=True)
+    published_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("test_versions.id", use_alter=True, name="fk_test_configs_published_version_id"),
+        nullable=True,
+    )
+    review_show_section_breakdown: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_wrong_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_correct_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_open_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_time_spent: Mapped[bool] = mapped_column(Boolean, default=True)
+    certificate_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    badge_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    badge_threshold_percent: Mapped[float] = mapped_column(Float, default=90.0)
+    badge_asset: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assessment_visibility: Mapped[str] = mapped_column(String(30), default=AssessmentVisibility.PUBLIC.value, index=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
 
     sections: Mapped[list["TestSection"]] = relationship(
         back_populates="test_config",
@@ -130,6 +269,16 @@ class TestConfig(Base):
     )
     questions: Mapped[list["Question"]] = relationship(back_populates="test_config", cascade="all,delete")
     attempts: Mapped[list["Attempt"]] = relationship(back_populates="test_config")
+    versions: Mapped[list["TestVersion"]] = relationship(
+        back_populates="test_config",
+        cascade="all,delete",
+        foreign_keys="TestVersion.test_config_id",
+        order_by="TestVersion.version_number",
+    )
+    published_version: Mapped["TestVersion | None"] = relationship(
+        foreign_keys=[published_version_id],
+        post_update=True,
+    )
 
 
 class TestSection(Base):
@@ -147,20 +296,110 @@ class TestSection(Base):
     questions: Mapped[list["Question"]] = relationship(back_populates="section")
 
 
+class TestVersion(Base):
+    __tablename__ = "test_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"), index=True)
+    version_number: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default=TestVersionStatus.DRAFT.value, index=True)
+    topic_name: Mapped[str] = mapped_column(String(120))
+    level_name: Mapped[str] = mapped_column(String(120))
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=900)
+    passing_percent: Mapped[float] = mapped_column(Float, default=60.0)
+    questions_per_attempt: Mapped[int] = mapped_column(Integer, default=0)
+    shuffle_options: Mapped[bool] = mapped_column(Boolean, default=True)
+    max_cheat_violations: Mapped[int] = mapped_column(Integer, default=MAX_CHEAT_VIOLATIONS)
+    review_show_section_breakdown: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_wrong_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_correct_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_open_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    review_show_time_spent: Mapped[bool] = mapped_column(Boolean, default=True)
+    certificate_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    badge_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    badge_threshold_percent: Mapped[float] = mapped_column(Float, default=90.0)
+    badge_asset: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assessment_visibility: Mapped[str] = mapped_column(String(30), default=AssessmentVisibility.PUBLIC.value, index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    published_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+    test_config: Mapped[TestConfig] = relationship(
+        back_populates="versions",
+        foreign_keys=[test_config_id],
+    )
+    version_questions: Mapped[list["TestVersionQuestion"]] = relationship(
+        back_populates="test_version",
+        cascade="all,delete",
+        order_by="TestVersionQuestion.display_order",
+    )
+
+
 class Question(Base):
     __tablename__ = "questions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"))
     section_id: Mapped[int | None] = mapped_column(ForeignKey("test_sections.id"), nullable=True, index=True)
+    current_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("question_versions.id", use_alter=True, name="fk_questions_current_version_id"),
+        nullable=True,
+    )
     question_text: Mapped[str] = mapped_column(Text)
     options_json: Mapped[str] = mapped_column(Text)
     correct_index: Mapped[int] = mapped_column(Integer)
     question_type: Mapped[str] = mapped_column(String(30), default=QuestionType.ONE_ANSWER.value)
     points: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
 
     test_config: Mapped[TestConfig] = relationship(back_populates="questions")
     section: Mapped[TestSection | None] = relationship(back_populates="questions")
+    versions: Mapped[list["QuestionVersion"]] = relationship(
+        back_populates="question",
+        cascade="all,delete",
+        foreign_keys="QuestionVersion.question_id",
+        order_by="QuestionVersion.version_number",
+    )
+    current_version: Mapped["QuestionVersion | None"] = relationship(
+        foreign_keys=[current_version_id],
+        post_update=True,
+    )
+
+
+class QuestionVersion(Base):
+    __tablename__ = "question_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"), index=True)
+    test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"), index=True)
+    section_id: Mapped[int | None] = mapped_column(ForeignKey("test_sections.id"), nullable=True, index=True)
+    version_number: Mapped[int] = mapped_column(Integer, default=1)
+    question_text: Mapped[str] = mapped_column(Text)
+    options_json: Mapped[str] = mapped_column(Text)
+    correct_index: Mapped[int] = mapped_column(Integer, default=0)
+    question_type: Mapped[str] = mapped_column(String(30), default=QuestionType.ONE_ANSWER.value)
+    points: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    question: Mapped[Question] = relationship(back_populates="versions", foreign_keys=[question_id])
+
+
+class TestVersionQuestion(Base):
+    __tablename__ = "test_version_questions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    test_version_id: Mapped[int] = mapped_column(ForeignKey("test_versions.id"), index=True)
+    question_version_id: Mapped[int] = mapped_column(ForeignKey("question_versions.id"), index=True)
+    source_question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"), index=True)
+    source_section_id: Mapped[int | None] = mapped_column(ForeignKey("test_sections.id"), nullable=True, index=True)
+    section_title: Mapped[str] = mapped_column(String(160), default="Main Section")
+    section_position: Mapped[int] = mapped_column(Integer, default=1)
+    section_questions_per_attempt: Mapped[int] = mapped_column(Integer, default=0)
+    section_shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=True)
+    display_order: Mapped[int] = mapped_column(Integer, default=1)
+
+    test_version: Mapped[TestVersion] = relationship(back_populates="version_questions")
+    question_version: Mapped[QuestionVersion] = relationship()
 
 
 class Attempt(Base):
@@ -169,6 +408,8 @@ class Attempt(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"))
+    test_version_id: Mapped[int | None] = mapped_column(ForeignKey("test_versions.id"), nullable=True, index=True)
+    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(20), default=AttemptStatus.IN_PROGRESS.value)
     started_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     ended_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
@@ -179,9 +420,103 @@ class Attempt(Base):
     cheat_violations: Mapped[int] = mapped_column(Integer, default=0)
     disqualified: Mapped[bool] = mapped_column(Boolean, default=False)
     passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    legacy_summary_only: Mapped[bool] = mapped_column(Boolean, default=False)
 
     user: Mapped[User] = relationship(back_populates="attempts")
     test_config: Mapped[TestConfig] = relationship(back_populates="attempts")
+    test_version: Mapped[TestVersion | None] = relationship()
+    answers: Mapped[list["AttemptAnswer"]] = relationship(back_populates="attempt", cascade="all,delete")
+
+
+class AttemptAnswer(Base):
+    __tablename__ = "attempt_answers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("attempts.id"), index=True)
+    question_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id"), nullable=True, index=True)
+    question_version_id: Mapped[int | None] = mapped_column(ForeignKey("question_versions.id"), nullable=True, index=True)
+    test_version_question_id: Mapped[int | None] = mapped_column(ForeignKey("test_version_questions.id"), nullable=True)
+    section_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    section_title: Mapped[str] = mapped_column(String(160), default="Main Section")
+    section_position: Mapped[int] = mapped_column(Integer, default=1)
+    display_order: Mapped[int] = mapped_column(Integer, default=1)
+    question_text: Mapped[str] = mapped_column(Text)
+    question_type: Mapped[str] = mapped_column(String(30), default=QuestionType.ONE_ANSWER.value)
+    selected_answer_json: Mapped[str] = mapped_column(Text, default="{}")
+    correct_answer_json: Mapped[str] = mapped_column(Text, default="{}")
+    open_answer_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_correct: Mapped[bool] = mapped_column(Boolean, default=False)
+    awarded_points: Mapped[int] = mapped_column(Integer, default=0)
+    max_points: Mapped[int] = mapped_column(Integer, default=1)
+    time_spent_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    attempt: Mapped[Attempt] = relationship(back_populates="answers")
+    question_version: Mapped[QuestionVersion | None] = relationship()
+
+
+class Group(Base):
+    __tablename__ = "groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class GroupMembership(Base):
+    __tablename__ = "group_memberships"
+
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class Assignment(Base):
+    __tablename__ = "assignments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"), index=True)
+    test_version_id: Mapped[int | None] = mapped_column(ForeignKey("test_versions.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    deadline_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    attempts_allowed: Mapped[int] = mapped_column(Integer, default=1)
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    pass_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    consume_credits: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    recipients: Mapped[list["AssignmentRecipient"]] = relationship(back_populates="assignment", cascade="all,delete")
+
+
+class AssignmentRecipient(Base):
+    __tablename__ = "assignment_recipients"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id"), index=True)
+    recipient_type: Mapped[str] = mapped_column(String(20), default=AssignmentRecipientType.USER.value)
+    recipient_id: Mapped[int] = mapped_column(Integer, index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    assignment: Mapped[Assignment] = relationship(back_populates="recipients")
+
+
+class Award(Base):
+    __tablename__ = "awards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("attempts.id"), index=True)
+    test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"), index=True)
+    test_version_id: Mapped[int | None] = mapped_column(ForeignKey("test_versions.id"), nullable=True, index=True)
+    award_type: Mapped[str] = mapped_column(String(30), default=AwardType.BADGE.value)
+    title: Mapped[str] = mapped_column(String(220))
+    public_visible: Mapped[bool] = mapped_column(Boolean, default=False)
+    asset_svg: Mapped[str | None] = mapped_column(Text, nullable=True)
+    issued_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    user: Mapped[User] = relationship(back_populates="awards")
 
 
 class UserFollow(Base):
@@ -200,6 +535,182 @@ class TestComment(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    object_key: Mapped[str] = mapped_column(String(600), unique=True, index=True)
+    content_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    storage_backend: Mapped[str] = mapped_column(String(30), default="local")
+    public_url: Mapped[str | None] = mapped_column(String(800), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class Course(Base):
+    __tablename__ = "courses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(220), index=True)
+    slug: Mapped[str] = mapped_column(String(240), unique=True, index=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default=CourseStatus.DRAFT.value, index=True)
+    visibility: Mapped[str] = mapped_column(String(30), default=CourseVisibility.PRIVATE.value, index=True)
+    cover_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    cover_url: Mapped[str | None] = mapped_column(String(800), nullable=True)
+    xp_reward: Mapped[int] = mapped_column(Integer, default=100)
+    completion_badge_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    strict_media: Mapped[bool] = mapped_column(Boolean, default=True)
+    max_media_violations: Mapped[int] = mapped_column(Integer, default=3)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    published_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+    chapters: Mapped[list["CourseChapter"]] = relationship(
+        back_populates="course",
+        cascade="all,delete",
+        order_by="CourseChapter.position",
+    )
+
+
+class CourseChapter(Base):
+    __tablename__ = "course_chapters"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    title: Mapped[str] = mapped_column(String(220))
+    position: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    course: Mapped[Course] = relationship(back_populates="chapters")
+    sections: Mapped[list["CourseSection"]] = relationship(
+        back_populates="chapter",
+        cascade="all,delete",
+        order_by="CourseSection.position",
+    )
+
+
+class CourseSection(Base):
+    __tablename__ = "course_sections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chapter_id: Mapped[int] = mapped_column(ForeignKey("course_chapters.id"), index=True)
+    title: Mapped[str] = mapped_column(String(220))
+    position: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    chapter: Mapped[CourseChapter] = relationship(back_populates="sections")
+    blocks: Mapped[list["CourseBlock"]] = relationship(
+        back_populates="section",
+        cascade="all,delete",
+        order_by="CourseBlock.position",
+    )
+
+
+class CourseBlock(Base):
+    __tablename__ = "course_blocks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    section_id: Mapped[int] = mapped_column(ForeignKey("course_sections.id"), index=True)
+    title: Mapped[str] = mapped_column(String(220))
+    block_type: Mapped[str] = mapped_column(String(30), default=CourseBlockType.RICH_TEXT.value, index=True)
+    position: Mapped[int] = mapped_column(Integer, default=1)
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    content_json: Mapped[str] = mapped_column(Text, default="{}")
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    external_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    test_config_id: Mapped[int | None] = mapped_column(ForeignKey("test_configs.id"), nullable=True, index=True)
+    gate_type: Mapped[str] = mapped_column(String(30), default=CourseGateType.NONE.value, index=True)
+    completion_threshold_percent: Mapped[int] = mapped_column(Integer, default=95)
+    max_media_violations: Mapped[int] = mapped_column(Integer, default=3)
+    xp_reward: Mapped[int] = mapped_column(Integer, default=10)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    section: Mapped[CourseSection] = relationship(back_populates="blocks")
+    asset: Mapped[Asset | None] = relationship()
+    test_config: Mapped[TestConfig | None] = relationship()
+
+
+class CourseProgress(Base):
+    __tablename__ = "course_progress"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default=LearningProgressStatus.IN_PROGRESS.value, index=True)
+    percent_complete: Mapped[float] = mapped_column(Float, default=0.0)
+    xp_awarded: Mapped[bool] = mapped_column(Boolean, default=False)
+    started_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class CourseBlockProgress(Base):
+    __tablename__ = "course_block_progress"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("course_blocks.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default=LearningProgressStatus.IN_PROGRESS.value, index=True)
+    progress_percent: Mapped[float] = mapped_column(Float, default=0.0)
+    media_position_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    media_duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    violations: Mapped[int] = mapped_column(Integer, default=0)
+    attempt_id: Mapped[int | None] = mapped_column(ForeignKey("attempts.id"), nullable=True, index=True)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class LearningEvent(Base):
+    __tablename__ = "learning_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), nullable=True, index=True)
+    block_id: Mapped[int | None] = mapped_column(ForeignKey("course_blocks.id"), nullable=True, index=True)
+    test_config_id: Mapped[int | None] = mapped_column(ForeignKey("test_configs.id"), nullable=True, index=True)
+    attempt_id: Mapped[int | None] = mapped_column(ForeignKey("attempts.id"), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(60), index=True)
+    xp: Mapped[int] = mapped_column(Integer, default=0)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    unique_key: Mapped[str | None] = mapped_column(String(300), unique=True, nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class LearningAssignment(Base):
+    __tablename__ = "learning_assignments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    target_type: Mapped[str] = mapped_column(String(30), default=LearningAssignmentTargetType.COURSE.value, index=True)
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), nullable=True, index=True)
+    test_config_id: Mapped[int | None] = mapped_column(ForeignKey("test_configs.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(220))
+    deadline_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    pass_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    consume_credits: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    recipients: Mapped[list["LearningAssignmentRecipient"]] = relationship(back_populates="assignment", cascade="all,delete")
+
+
+class LearningAssignmentRecipient(Base):
+    __tablename__ = "learning_assignment_recipients"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("learning_assignments.id"), index=True)
+    recipient_type: Mapped[str] = mapped_column(String(20), default=AssignmentRecipientType.USER.value)
+    recipient_id: Mapped[int] = mapped_column(Integer, index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    assignment: Mapped[LearningAssignment] = relationship(back_populates="recipients")
 
 
 def get_db():
@@ -406,6 +917,977 @@ def select_questions_for_attempt(config: "TestConfig", randomizer: secrets.Syste
     return selected_questions
 
 
+def serialize_award(award: "Award") -> AwardOut:
+    return AwardOut(
+        id=award.id,
+        award_type=AwardType(award.award_type),
+        title=award.title,
+        test_config_id=award.test_config_id,
+        test_version_id=award.test_version_id,
+        attempt_id=award.attempt_id,
+        public_visible=bool(award.public_visible),
+        asset_svg=award.asset_svg,
+        issued_at=award.issued_at,
+    )
+
+
+def active_test_version(config: "TestConfig") -> "TestVersion | None":
+    if config.published_version_id:
+        return next((version for version in config.versions if version.id == config.published_version_id), None)
+    published = [version for version in config.versions if version.status == TestVersionStatus.PUBLISHED.value]
+    published.sort(key=lambda item: (int(item.version_number or 0), int(item.id or 0)), reverse=True)
+    return published[0] if published else None
+
+
+def ensure_question_version(db: Session, question: "Question") -> "QuestionVersion":
+    if question.current_version_id:
+        version = db.get(QuestionVersion, question.current_version_id)
+        if version is not None:
+            return version
+    max_version = (
+        db.scalar(select(func.max(QuestionVersion.version_number)).where(QuestionVersion.question_id == question.id))
+        or 0
+    )
+    version = QuestionVersion(
+        question_id=question.id,
+        test_config_id=question.test_config_id,
+        section_id=question.section_id,
+        version_number=int(max_version) + 1,
+        question_text=question.question_text,
+        options_json=question.options_json,
+        correct_index=question.correct_index,
+        question_type=question.question_type,
+        points=max(int(question.points or 1), 1),
+    )
+    db.add(version)
+    db.flush()
+    question.current_version_id = version.id
+    return version
+
+
+def create_question_version(db: Session, question: "Question") -> "QuestionVersion":
+    max_version = (
+        db.scalar(select(func.max(QuestionVersion.version_number)).where(QuestionVersion.question_id == question.id))
+        or 0
+    )
+    version = QuestionVersion(
+        question_id=question.id,
+        test_config_id=question.test_config_id,
+        section_id=question.section_id,
+        version_number=int(max_version) + 1,
+        question_text=question.question_text,
+        options_json=question.options_json,
+        correct_index=question.correct_index,
+        question_type=question.question_type,
+        points=max(int(question.points or 1), 1),
+    )
+    db.add(version)
+    db.flush()
+    question.current_version_id = version.id
+    question.updated_at = dt.datetime.utcnow()
+    return version
+
+
+def publish_test_version(db: Session, config: "TestConfig") -> "TestVersion":
+    if not config.questions:
+        raise HTTPException(status_code=400, detail="Cannot publish a test without questions.")
+    max_version = db.scalar(select(func.max(TestVersion.version_number)).where(TestVersion.test_config_id == config.id)) or 0
+    previous_published = db.scalars(
+        select(TestVersion).where(
+            TestVersion.test_config_id == config.id,
+            TestVersion.status == TestVersionStatus.PUBLISHED.value,
+        )
+    ).all()
+    for previous in previous_published:
+        previous.status = TestVersionStatus.ARCHIVED.value
+
+    version = TestVersion(
+        test_config_id=config.id,
+        version_number=int(max_version) + 1,
+        status=TestVersionStatus.PUBLISHED.value,
+        topic_name=config.topic_name,
+        level_name=config.level_name,
+        duration_seconds=config.duration_seconds,
+        passing_percent=config.passing_percent,
+        questions_per_attempt=int(config.questions_per_attempt or 0),
+        shuffle_options=bool(config.shuffle_options),
+        max_cheat_violations=max(int(config.max_cheat_violations or MAX_CHEAT_VIOLATIONS), 1),
+        review_show_section_breakdown=bool(config.review_show_section_breakdown),
+        review_show_wrong_answers=bool(config.review_show_wrong_answers),
+        review_show_correct_answers=bool(config.review_show_correct_answers),
+        review_show_open_answers=bool(config.review_show_open_answers),
+        review_show_time_spent=bool(config.review_show_time_spent),
+        certificate_enabled=bool(config.certificate_enabled),
+        badge_enabled=bool(config.badge_enabled),
+        badge_threshold_percent=float(config.badge_threshold_percent or 90.0),
+        badge_asset=config.badge_asset,
+        assessment_visibility=config.assessment_visibility or AssessmentVisibility.PUBLIC.value,
+        published_at=dt.datetime.utcnow(),
+    )
+    db.add(version)
+    db.flush()
+
+    ordered = []
+    for section in ordered_sections(config):
+        section_questions = [question for question in config.questions if question.section_id == section.id]
+        section_questions.sort(key=lambda item: int(item.id or 0))
+        for question in section_questions:
+            ordered.append((section, question))
+    unsectioned = [question for question in config.questions if question.section_id is None]
+    unsectioned.sort(key=lambda item: int(item.id or 0))
+    for question in unsectioned:
+        ordered.append((None, question))
+
+    for index, (section, question) in enumerate(ordered, start=1):
+        question_version = ensure_question_version(db, question)
+        db.add(
+            TestVersionQuestion(
+                test_version_id=version.id,
+                question_version_id=question_version.id,
+                source_question_id=question.id,
+                source_section_id=section.id if section else None,
+                section_title=section.title if section else "Main Section",
+                section_position=max(int(section.position or 1), 1) if section else 1,
+                section_questions_per_attempt=max(int(section.questions_per_attempt or 0), 0) if section else 0,
+                section_shuffle_questions=bool(section.shuffle_questions) if section else True,
+                display_order=index,
+            )
+        )
+
+    config.published_version_id = version.id
+    config.status = TestConfigStatus.ACTIVE.value
+    config.is_active = True
+    config.updated_at = dt.datetime.utcnow()
+    db.flush()
+    return version
+
+
+def ensure_published_version_for_legacy_config(db: Session, config: "TestConfig") -> "TestVersion | None":
+    version = active_test_version(config)
+    if version is not None or not config.questions:
+        return version
+    if config.status == TestConfigStatus.DRAFT.value and not config.is_active:
+        return None
+    return publish_test_version(db, config)
+
+
+def select_version_questions_for_attempt(
+    version: "TestVersion",
+    randomizer: secrets.SystemRandom,
+) -> list["TestVersionQuestion"]:
+    by_section: dict[tuple[int, str], list[TestVersionQuestion]] = {}
+    for row in version.version_questions:
+        key = (int(row.section_position or 1), row.section_title or "Main Section")
+        by_section.setdefault(key, []).append(row)
+
+    selected: list[TestVersionQuestion] = []
+    for key in sorted(by_section.keys()):
+        rows = sorted(by_section[key], key=lambda item: (int(item.display_order or 0), int(item.id or 0)))
+        if rows and rows[0].section_shuffle_questions:
+            randomizer.shuffle(rows)
+        requested = int(rows[0].section_questions_per_attempt or 0) if rows else 0
+        if requested > 0:
+            rows = rows[: min(requested, len(rows))]
+        selected.extend(rows)
+
+    requested_total = int(version.questions_per_attempt or 0)
+    if requested_total > 0 and len(selected) > requested_total:
+        randomizer.shuffle(selected)
+        selected = selected[:requested_total]
+    selected.sort(key=lambda item: (int(item.section_position or 0), int(item.display_order or 0), int(item.id or 0)))
+    return selected
+
+
+def version_sections_out(version: "TestVersion", selected_rows: list["TestVersionQuestion"]) -> list[TestSectionOut]:
+    by_key: dict[tuple[int, str], int] = {}
+    selected_ids = {row.id for row in selected_rows}
+    for row in version.version_questions:
+        if row.id not in selected_ids:
+            continue
+        key = (int(row.section_position or 1), row.section_title or "Main Section")
+        by_key[key] = by_key.get(key, 0) + 1
+    output = []
+    for index, ((position, title), count) in enumerate(sorted(by_key.items()), start=1):
+        output.append(
+            TestSectionOut(
+                id=-index,
+                test_config_id=version.test_config_id,
+                title=title,
+                position=position,
+                questions_per_attempt=count,
+                shuffle_questions=False,
+                question_count=count,
+            )
+        )
+    return output
+
+
+def assignment_user_ids(db: Session, assignment: "Assignment") -> set[int]:
+    user_ids = {
+        recipient.recipient_id
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.USER.value
+    }
+    group_ids = [
+        recipient.recipient_id
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.GROUP.value
+    ]
+    if group_ids:
+        member_ids = db.scalars(
+            select(GroupMembership.user_id).where(GroupMembership.group_id.in_(group_ids))
+        ).all()
+        user_ids.update(int(item) for item in member_ids)
+    return {int(item) for item in user_ids}
+
+
+def user_can_access_assignment(db: Session, assignment: "Assignment", user: "User") -> bool:
+    return user.id in assignment_user_ids(db, assignment)
+
+
+def assignment_attempts(db: Session, assignment_id: int, user_id: int) -> list["Attempt"]:
+    return db.scalars(
+        select(Attempt)
+        .where(Attempt.assignment_id == assignment_id, Attempt.user_id == user_id)
+        .order_by(Attempt.id.asc())
+    ).all()
+
+
+def serialize_assignment_user(db: Session, assignment: "Assignment", user: "User") -> AssignmentUserOut | None:
+    config = db.get(TestConfig, assignment.test_config_id)
+    if config is None:
+        return None
+    attempts = assignment_attempts(db, assignment.id, user.id)
+    finalized = [item for item in attempts if item.status != AttemptStatus.IN_PROGRESS.value]
+    passed = any(item.passed and not item.disqualified for item in finalized)
+    deadline_passed = bool(assignment.deadline_at and assignment.deadline_at < dt.datetime.utcnow())
+    attempts_used = len(finalized)
+    can_start = (
+        bool(assignment.is_active)
+        and not deadline_passed
+        and attempts_used < max(int(assignment.attempts_allowed or 1), 1)
+        and (not assignment.pass_required or not passed)
+    )
+    return AssignmentUserOut(
+        id=assignment.id,
+        test_config=serialize_test_config(config),
+        title=assignment.title,
+        deadline_at=assignment.deadline_at,
+        attempts_allowed=max(int(assignment.attempts_allowed or 1), 1),
+        attempts_used=attempts_used,
+        passed=passed,
+        required=bool(assignment.required),
+        pass_required=bool(assignment.pass_required),
+        consume_credits=bool(assignment.consume_credits),
+        can_start=can_start,
+    )
+
+
+def current_user_assignments(db: Session, user: "User") -> list[AssignmentUserOut]:
+    assignments = db.scalars(
+        select(Assignment)
+        .where(Assignment.is_active.is_(True))
+        .order_by(Assignment.deadline_at.asc().nulls_last(), Assignment.id.desc())
+    ).all()
+    rows = []
+    for assignment in assignments:
+        if not user_can_access_assignment(db, assignment, user):
+            continue
+        item = serialize_assignment_user(db, assignment, user)
+        if item is not None:
+            rows.append(item)
+    return rows
+
+
+def selected_answer_payload(
+    question_type: QuestionType,
+    selected_raw: int | list[int] | str,
+    options: list[str],
+    option_map: list[int],
+) -> tuple[dict, list[int], str | None]:
+    if question_type == QuestionType.OPEN_QUESTION:
+        text_value = str(selected_raw or "") if isinstance(selected_raw, str) else ""
+        return {"text": text_value}, [], text_value
+    if isinstance(selected_raw, list):
+        selected_indices = sorted({int(item) for item in selected_raw if isinstance(item, int) and item >= 0})
+    elif isinstance(selected_raw, int) and selected_raw >= 0:
+        selected_indices = [selected_raw]
+    else:
+        selected_indices = []
+    selected_original_indices = sorted(
+        {
+            int(option_map[index])
+            for index in selected_indices
+            if 0 <= index < len(option_map)
+        }
+    )
+    selected_text = [
+        options[index]
+        for index in selected_original_indices
+        if 0 <= index < len(options)
+    ]
+    return {
+        "display_indices": selected_indices,
+        "original_indices": selected_original_indices,
+        "text": selected_text,
+    }, selected_original_indices, None
+
+
+def correct_answer_payload(question_type: QuestionType, options: list[str], correct_indices: list[int], accepted_answers: list[str]) -> dict:
+    if question_type == QuestionType.OPEN_QUESTION:
+        return {"accepted_answers": accepted_answers}
+    return {
+        "original_indices": correct_indices,
+        "text": [options[index] for index in correct_indices if 0 <= index < len(options)],
+    }
+
+
+def save_attempt_answer_row(
+    db: Session,
+    attempt: "Attempt",
+    *,
+    question_id: int | None,
+    question_version_id: int | None,
+    test_version_question_id: int | None,
+    section_id: int | None,
+    section_title: str,
+    section_position: int,
+    display_order: int,
+    question_text: str,
+    question_type: QuestionType,
+    selected_payload: dict,
+    correct_payload: dict,
+    open_answer_text: str | None,
+    is_correct: bool,
+    awarded_points: int,
+    max_points: int,
+    time_spent_seconds: int,
+) -> None:
+    db.add(
+        AttemptAnswer(
+            attempt_id=attempt.id,
+            question_id=question_id,
+            question_version_id=question_version_id,
+            test_version_question_id=test_version_question_id,
+            section_id=section_id,
+            section_title=section_title,
+            section_position=section_position,
+            display_order=display_order,
+            question_text=question_text,
+            question_type=question_type.value,
+            selected_answer_json=json.dumps(selected_payload),
+            correct_answer_json=json.dumps(correct_payload),
+            open_answer_text=open_answer_text,
+            is_correct=is_correct,
+            awarded_points=awarded_points,
+            max_points=max(max_points, 1),
+            time_spent_seconds=max(int(time_spent_seconds or 0), 0),
+        )
+    )
+
+
+def first_pass_for_version(db: Session, attempt: "Attempt") -> bool:
+    if not attempt.test_version_id:
+        return True
+    previous_passes = db.scalar(
+        select(func.count(Attempt.id)).where(
+            Attempt.user_id == attempt.user_id,
+            Attempt.test_version_id == attempt.test_version_id,
+            Attempt.id != attempt.id,
+            Attempt.status != AttemptStatus.IN_PROGRESS.value,
+            Attempt.passed.is_(True),
+        )
+    )
+    return int(previous_passes or 0) == 0
+
+
+def local_xml_name(name: str) -> str:
+    return str(name or "").rsplit("}", 1)[-1].lower()
+
+
+def sanitize_badge_svg_asset(svg: str | None) -> str | None:
+    if svg is None:
+        return None
+    raw = svg.strip()
+    if not raw:
+        return None
+    if len(raw.encode("utf-8")) > 200 * 1024:
+        raise HTTPException(status_code=400, detail="Badge SVG must be 200 KB or smaller.")
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as error:
+        raise HTTPException(status_code=400, detail="Badge SVG is not valid SVG.") from error
+    if local_xml_name(root.tag) != "svg":
+        raise HTTPException(status_code=400, detail="Badge asset must be an SVG file.")
+
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    blocked_tags = {"script", "foreignobject", "iframe", "object", "embed"}
+
+    def clean_node(node):
+        for child in list(node):
+            if local_xml_name(child.tag) in blocked_tags:
+                node.remove(child)
+            else:
+                clean_node(child)
+        for key in list(node.attrib):
+            value = str(node.attrib.get(key, "")).strip().lower()
+            attr_name = local_xml_name(key)
+            if attr_name.startswith("on") or "javascript:" in value or value.startswith("data:text/html"):
+                del node.attrib[key]
+
+    clean_node(root)
+    return ET.tostring(root, encoding="unicode")
+
+
+def sanitize_profile_picture_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if len(raw) > 500:
+        raise HTTPException(status_code=400, detail="Profile picture URL must be 500 characters or shorter.")
+    if raw.startswith(PROFILE_PICTURE_WEB_PREFIX):
+        path_part = raw.split("?", 1)[0]
+        filename = os.path.basename(path_part)
+        if not filename or path_part != f"{PROFILE_PICTURE_WEB_PREFIX}{filename}":
+            raise HTTPException(status_code=400, detail="Profile picture URL is not valid.")
+        return path_part
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Use an https image URL or leave the profile picture blank.")
+    if any(ord(character) < 32 for character in raw):
+        raise HTTPException(status_code=400, detail="Profile picture URL contains invalid characters.")
+    return raw
+
+
+def local_profile_picture_path(value: str | None) -> str | None:
+    if not value or not value.startswith(PROFILE_PICTURE_WEB_PREFIX):
+        return None
+    filename = os.path.basename(value.split("?", 1)[0])
+    if not filename:
+        return None
+    directory = os.path.abspath(PROFILE_PICTURE_DIR)
+    path = os.path.abspath(os.path.join(directory, filename))
+    if not path.startswith(f"{directory}{os.sep}"):
+        return None
+    return path
+
+
+def remove_local_profile_picture(value: str | None) -> None:
+    path = local_profile_picture_path(value)
+    if not path or not os.path.exists(path):
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def validate_profile_picture_upload(content: bytes, content_type: str) -> str:
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    extension = PROFILE_PICTURE_CONTENT_TYPES.get(media_type)
+    if not extension:
+        raise HTTPException(status_code=400, detail="Upload a PNG, JPG, or WebP profile image.")
+    if not content:
+        raise HTTPException(status_code=400, detail="Profile image file is empty.")
+    if len(content) > PROFILE_PICTURE_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Profile image must be 2 MB or smaller.")
+    if extension == "png" and not content.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=400, detail="Profile image is not a valid PNG file.")
+    if extension == "jpg" and not content.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=400, detail="Profile image is not a valid JPG file.")
+    if extension == "webp" and not (content.startswith(b"RIFF") and content[8:12] == b"WEBP"):
+        raise HTTPException(status_code=400, detail="Profile image is not a valid WebP file.")
+    return extension
+
+
+def slugify(value: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")
+    return base[:180] or f"course-{secrets.token_hex(4)}"
+
+
+def unique_course_slug(db: Session, title: str, existing_id: int | None = None) -> str:
+    base = slugify(title)
+    candidate = base
+    index = 2
+    while True:
+        existing = db.scalar(select(Course).where(Course.slug == candidate))
+        if existing is None or (existing_id is not None and existing.id == existing_id):
+            return candidate
+        candidate = f"{base}-{index}"
+        index += 1
+
+
+def validate_https_or_relative_url(value: str | None, *, allow_blank: bool = True) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        if allow_blank:
+            return None
+        raise HTTPException(status_code=400, detail="URL is required.")
+    if len(raw) > 1000:
+        raise HTTPException(status_code=400, detail="URL must be 1000 characters or shorter.")
+    if raw.startswith("/static/uploads/"):
+        return raw
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Use an https URL or an uploaded platform asset.")
+    if any(ord(character) < 32 for character in raw):
+        raise HTTPException(status_code=400, detail="URL contains invalid characters.")
+    return raw
+
+
+class RichTextSanitizer(HTMLParser):
+    allowed_tags = {
+        "p",
+        "br",
+        "strong",
+        "b",
+        "em",
+        "i",
+        "u",
+        "s",
+        "ul",
+        "ol",
+        "li",
+        "blockquote",
+        "pre",
+        "code",
+        "h2",
+        "h3",
+        "h4",
+        "a",
+        "img",
+        "table",
+        "thead",
+        "tbody",
+        "tr",
+        "th",
+        "td",
+    }
+    allowed_attrs = {
+        "a": {"href", "title", "target", "rel"},
+        "img": {"src", "alt", "title"},
+        "th": {"colspan", "rowspan"},
+        "td": {"colspan", "rowspan"},
+    }
+    self_closing = {"br", "img"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip_depth = 0
+
+    @staticmethod
+    def escape(value: str) -> str:
+        return (
+            str(value)
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace('"', "&quot;")
+        )
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if tag in {"script", "style", "iframe", "object", "embed"}:
+            self.skip_depth += 1
+            return
+        if self.skip_depth:
+            return
+        if tag not in self.allowed_tags:
+            return
+        clean_attrs = []
+        for key, value in attrs:
+            key = key.lower()
+            if key.startswith("on") or key not in self.allowed_attrs.get(tag, set()):
+                continue
+            raw_value = str(value or "").strip()
+            if key in {"href", "src"}:
+                try:
+                    raw_value = validate_https_or_relative_url(raw_value, allow_blank=False) or ""
+                except HTTPException:
+                    continue
+            if tag == "a" and key == "target" and raw_value != "_blank":
+                continue
+            clean_attrs.append(f'{key}="{self.escape(raw_value)}"')
+        if tag == "a" and any(item.startswith('target="_blank"') for item in clean_attrs):
+            clean_attrs.append('rel="noopener noreferrer"')
+        attr_text = f" {' '.join(clean_attrs)}" if clean_attrs else ""
+        self.parts.append(f"<{tag}{attr_text}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag in {"script", "style", "iframe", "object", "embed"} and self.skip_depth:
+            self.skip_depth -= 1
+            return
+        if self.skip_depth:
+            return
+        if tag in self.allowed_tags and tag not in self.self_closing:
+            self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        if self.skip_depth:
+            return
+        self.parts.append(self.escape(data))
+
+
+def sanitize_rich_text_html(value: str | None) -> str:
+    raw = str(value or "").strip()
+    if len(raw.encode("utf-8")) > 500 * 1024:
+        raise HTTPException(status_code=400, detail="Rich text block must be 500 KB or smaller.")
+    parser = RichTextSanitizer()
+    parser.feed(raw)
+    parser.close()
+    return "".join(parser.parts)
+
+
+def parse_json_object(value: str | None) -> dict:
+    if not value:
+        return {}
+    try:
+        data = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def split_minio_endpoint(value: str, default_secure: bool) -> tuple[str, bool]:
+    endpoint = (value or "").strip().rstrip("/")
+    secure = default_secure
+    if endpoint.startswith("http://"):
+        endpoint = endpoint.removeprefix("http://")
+        secure = False
+    elif endpoint.startswith("https://"):
+        endpoint = endpoint.removeprefix("https://")
+        secure = True
+    return endpoint, secure
+
+
+def minio_env_configured() -> bool:
+    return bool(MINIO_ENDPOINT and MINIO_ACCESS_KEY and MINIO_SECRET_KEY)
+
+
+def make_minio_client(*, public_endpoint: bool = False) -> "Minio":
+    if not minio_env_configured():
+        raise HTTPException(status_code=500, detail="MinIO is not configured.")
+    if Minio is None:
+        raise HTTPException(status_code=500, detail="MinIO dependency is not installed.")
+    endpoint_source = MINIO_PUBLIC_ENDPOINT if public_endpoint and MINIO_PUBLIC_ENDPOINT else MINIO_ENDPOINT
+    endpoint, secure = split_minio_endpoint(endpoint_source, MINIO_SECURE)
+    if not endpoint:
+        raise HTTPException(status_code=500, detail="MinIO endpoint is not configured.")
+    return Minio(endpoint, access_key=MINIO_ACCESS_KEY, secret_key=MINIO_SECRET_KEY, secure=secure)
+
+
+def ensure_minio_bucket(client: "Minio") -> None:
+    try:
+        if not client.bucket_exists(LEARNING_ASSET_BUCKET):
+            client.make_bucket(LEARNING_ASSET_BUCKET)
+    except S3Error as exc:
+        raise HTTPException(status_code=503, detail=f"MinIO bucket is not available: {exc}") from exc
+
+
+def validate_learning_asset_upload(content: bytes, content_type: str) -> str:
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type not in ALLOWED_LEARNING_ASSET_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported learning asset type.")
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > LEARNING_ASSET_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Uploaded file is too large.")
+    return media_type
+
+
+def validate_learning_asset_metadata(content_type: str, size_bytes: int | None) -> str:
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type not in ALLOWED_LEARNING_ASSET_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported learning asset type.")
+    if size_bytes is not None and (size_bytes <= 0 or size_bytes > LEARNING_ASSET_MAX_BYTES):
+        raise HTTPException(status_code=400, detail="Uploaded file size is not valid.")
+    return media_type
+
+
+def local_learning_asset_path(object_key: str) -> str:
+    directory = os.path.abspath(LEARNING_ASSET_DIR)
+    path = os.path.abspath(os.path.join(directory, object_key.replace("/", os.sep)))
+    if not path.startswith(f"{directory}{os.sep}"):
+        raise HTTPException(status_code=400, detail="Asset path is not valid.")
+    return path
+
+
+def save_learning_asset(
+    db: Session,
+    *,
+    content: bytes,
+    filename: str,
+    content_type: str,
+    owner_user_id: int | None,
+) -> Asset:
+    media_type = validate_learning_asset_upload(content, content_type)
+    clean_filename = os.path.basename(filename or "asset").replace("\\", "").replace("/", "")[:180] or "asset"
+    extension = os.path.splitext(clean_filename)[1].lower()
+    object_key = f"{dt.datetime.utcnow():%Y/%m}/{uuid.uuid4().hex}{extension}"
+    storage_backend = "local"
+    public_url = f"{LEARNING_ASSET_WEB_PREFIX}{object_key}"
+    if minio_env_configured():
+        client = make_minio_client()
+        ensure_minio_bucket(client)
+        try:
+            client.put_object(
+                LEARNING_ASSET_BUCKET,
+                object_key,
+                io.BytesIO(content),
+                length=len(content),
+                content_type=media_type,
+            )
+        except S3Error as exc:
+            raise HTTPException(status_code=503, detail=f"MinIO upload failed: {exc}") from exc
+        storage_backend = "minio"
+        public_url = None
+    else:
+        path = local_learning_asset_path(object_key)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(content)
+    asset = Asset(
+        owner_user_id=owner_user_id,
+        filename=clean_filename,
+        object_key=object_key,
+        content_type=media_type,
+        size_bytes=len(content),
+        storage_backend=storage_backend,
+        public_url=public_url,
+    )
+    db.add(asset)
+    db.flush()
+    return asset
+
+
+def create_minio_presigned_asset(
+    db: Session,
+    *,
+    filename: str,
+    content_type: str,
+    size_bytes: int,
+    owner_user_id: int | None,
+) -> tuple[Asset, str]:
+    media_type = validate_learning_asset_metadata(content_type, size_bytes)
+    clean_filename = os.path.basename(filename or "asset").replace("\\", "").replace("/", "")[:180] or "asset"
+    extension = os.path.splitext(clean_filename)[1].lower()
+    object_key = f"{dt.datetime.utcnow():%Y/%m}/{uuid.uuid4().hex}{extension}"
+    upload_client = make_minio_client()
+    ensure_minio_bucket(upload_client)
+    signing_client = make_minio_client(public_endpoint=True)
+    try:
+        upload_url = signing_client.presigned_put_object(
+            LEARNING_ASSET_BUCKET,
+            object_key,
+            expires=dt.timedelta(seconds=MINIO_SIGNED_URL_SECONDS),
+        )
+    except S3Error as exc:
+        raise HTTPException(status_code=503, detail=f"MinIO signed upload URL failed: {exc}") from exc
+    asset = Asset(
+        owner_user_id=owner_user_id,
+        filename=clean_filename,
+        object_key=object_key,
+        content_type=media_type,
+        size_bytes=size_bytes,
+        storage_backend="minio",
+        public_url=None,
+    )
+    db.add(asset)
+    db.flush()
+    return asset, upload_url
+
+
+def minio_asset_url(asset: Asset) -> str | None:
+    if not minio_env_configured():
+        return None
+    signing_client = make_minio_client(public_endpoint=True)
+    try:
+        return signing_client.presigned_get_object(
+            LEARNING_ASSET_BUCKET,
+            asset.object_key,
+            expires=dt.timedelta(seconds=MINIO_SIGNED_URL_SECONDS),
+        )
+    except S3Error as exc:
+        raise HTTPException(status_code=503, detail=f"MinIO signed asset URL failed: {exc}") from exc
+
+
+def asset_url(asset: Asset | None) -> str | None:
+    if asset is None:
+        return None
+    if asset.public_url:
+        return asset.public_url
+    if asset.storage_backend == "local":
+        return f"{LEARNING_ASSET_WEB_PREFIX}{asset.object_key}"
+    if asset.storage_backend == "minio":
+        return minio_asset_url(asset)
+    return None
+
+
+def default_badge_svg(title: str, percent: float) -> str:
+    safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120" viewBox="0 0 320 120">'
+        '<rect width="320" height="120" rx="8" fill="#0f766e"/>'
+        '<circle cx="62" cy="60" r="34" fill="#f8fafc" opacity=".95"/>'
+        '<path d="M48 62l9 9 20-25" fill="none" stroke="#0f766e" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<text x="112" y="50" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#f8fafc">{safe_title[:22]}</text>'
+        f'<text x="112" y="78" font-family="Arial, sans-serif" font-size="15" fill="#d9fffb">First pass | {percent:.0f}%</text>'
+        "</svg>"
+    )
+
+
+def issue_awards_for_attempt(db: Session, attempt: "Attempt", user: "User", config: "TestConfig", version: "TestVersion | None", success_percent: float) -> None:
+    if not attempt.passed or attempt.disqualified or version is None:
+        return
+    title = f"{version.topic_name} - {version.level_name}"
+    existing_types = {
+        row.award_type
+        for row in db.scalars(select(Award).where(Award.attempt_id == attempt.id)).all()
+    }
+    if version.certificate_enabled and AwardType.CERTIFICATE.value not in existing_types:
+        db.add(
+            Award(
+                user_id=user.id,
+                attempt_id=attempt.id,
+                test_config_id=config.id,
+                test_version_id=version.id,
+                award_type=AwardType.CERTIFICATE.value,
+                title=f"Certificate: {title}",
+                public_visible=bool(user.show_public_awards),
+            )
+        )
+    if (
+        version.badge_enabled
+        and success_percent >= float(version.badge_threshold_percent or 90.0)
+        and first_pass_for_version(db, attempt)
+        and AwardType.BADGE.value not in existing_types
+    ):
+        db.add(
+            Award(
+                user_id=user.id,
+                attempt_id=attempt.id,
+                test_config_id=config.id,
+                test_version_id=version.id,
+                award_type=AwardType.BADGE.value,
+                title=f"Badge: {title}",
+                public_visible=bool(user.show_public_awards),
+                asset_svg=version.badge_asset or default_badge_svg(title, success_percent),
+            )
+        )
+
+
+def parse_answer_json(value: str) -> dict:
+    try:
+        data = json.loads(value or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def review_visibility(version: "TestVersion | None") -> dict[str, bool]:
+    if version is None:
+        return {
+            "section_breakdown": True,
+            "wrong_answers": True,
+            "correct_answers": False,
+            "open_answers": False,
+            "time_spent": False,
+        }
+    return {
+        "section_breakdown": bool(version.review_show_section_breakdown),
+        "wrong_answers": bool(version.review_show_wrong_answers),
+        "correct_answers": bool(version.review_show_correct_answers),
+        "open_answers": bool(version.review_show_open_answers),
+        "time_spent": bool(version.review_show_time_spent),
+    }
+
+
+def serialize_attempt_answer(answer: "AttemptAnswer", visibility: dict[str, bool]) -> AttemptReviewAnswerOut:
+    selected_answer = parse_answer_json(answer.selected_answer_json)
+    correct_answer = parse_answer_json(answer.correct_answer_json) if visibility.get("correct_answers") else None
+    open_text = answer.open_answer_text if visibility.get("open_answers") else None
+    return AttemptReviewAnswerOut(
+        question_id=answer.question_id,
+        question_version_id=answer.question_version_id,
+        display_order=answer.display_order,
+        section_title=answer.section_title,
+        question_text=answer.question_text,
+        question_type=parse_question_type(answer.question_type),
+        selected_answer=selected_answer,
+        correct_answer=correct_answer,
+        open_answer_text=open_text,
+        is_correct=bool(answer.is_correct),
+        awarded_points=int(answer.awarded_points or 0),
+        max_points=max(int(answer.max_points or 1), 1),
+        time_spent_seconds=int(answer.time_spent_seconds or 0) if visibility.get("time_spent") else None,
+    )
+
+
+def build_attempt_review(db: Session, attempt: "Attempt") -> AttemptReviewOut:
+    version = db.get(TestVersion, attempt.test_version_id) if attempt.test_version_id else None
+    visibility = review_visibility(version)
+    max_score = question_max_score(attempt)
+    answers = db.scalars(
+        select(AttemptAnswer)
+        .where(AttemptAnswer.attempt_id == attempt.id)
+        .order_by(AttemptAnswer.section_position.asc(), AttemptAnswer.display_order.asc(), AttemptAnswer.id.asc())
+    ).all()
+    if not answers:
+        return AttemptReviewOut(
+            attempt_id=attempt.id,
+            summary_only=True,
+            passed=bool(attempt.passed),
+            score=int(attempt.score or 0),
+            max_score=max_score,
+            success_percent=round((int(attempt.score or 0) / max_score) * 100, 2),
+            started_at=attempt.started_at,
+            ended_at=attempt.ended_at,
+            sections=[],
+            wrong_answers=[],
+            answers=[],
+            visibility=visibility,
+        )
+
+    sections = []
+    if visibility.get("section_breakdown"):
+        grouped: dict[str, list[AttemptAnswer]] = {}
+        for answer in answers:
+            grouped.setdefault(answer.section_title or "Main Section", []).append(answer)
+        for title, rows in grouped.items():
+            sections.append(
+                AttemptReviewSectionOut(
+                    title=title,
+                    answered=len([row for row in rows if parse_answer_json(row.selected_answer_json)]),
+                    total=len(rows),
+                    score=sum(int(row.awarded_points or 0) for row in rows),
+                    max_score=sum(max(int(row.max_points or 1), 1) for row in rows),
+                    correct=len([row for row in rows if row.is_correct]),
+                )
+            )
+
+    answer_rows = [serialize_attempt_answer(row, visibility) for row in answers]
+    wrong_rows = [row for row in answer_rows if not row.is_correct] if visibility.get("wrong_answers") else []
+    return AttemptReviewOut(
+        attempt_id=attempt.id,
+        summary_only=False,
+        passed=bool(attempt.passed),
+        score=int(attempt.score or 0),
+        max_score=max_score,
+        success_percent=round((int(attempt.score or 0) / max_score) * 100, 2),
+        started_at=attempt.started_at,
+        ended_at=attempt.ended_at,
+        sections=sections,
+        wrong_answers=wrong_rows,
+        answers=answer_rows,
+        visibility=visibility,
+    )
+
+
 def send_pass_notification_email(to_email: str, username: str, topic_name: str, level_name: str, score_text: str):
     if not SMTP_HOST or not SMTP_USERNAME or not SMTP_PASSWORD:
         return
@@ -459,6 +1941,9 @@ class UserOut(BaseModel):
     role: UserRole
     credits: int
     is_active: bool
+    profile_public: bool = False
+    profile_picture_url: str | None = None
+    show_public_awards: bool = False
 
 
 class CreditUpdateIn(BaseModel):
@@ -474,6 +1959,17 @@ class TestConfigCreateIn(BaseModel):
     shuffle_options: bool = True
     max_cheat_violations: int = Field(default=MAX_CHEAT_VIOLATIONS, ge=1, le=20)
     is_active: bool = True
+    status: TestConfigStatus = TestConfigStatus.DRAFT
+    review_show_section_breakdown: bool = True
+    review_show_wrong_answers: bool = True
+    review_show_correct_answers: bool = True
+    review_show_open_answers: bool = True
+    review_show_time_spent: bool = True
+    certificate_enabled: bool = False
+    badge_enabled: bool = False
+    badge_threshold_percent: float = Field(default=90.0, ge=1, le=100)
+    badge_asset: str | None = None
+    assessment_visibility: AssessmentVisibility = AssessmentVisibility.PUBLIC
 
 
 class TestConfigOut(BaseModel):
@@ -486,8 +1982,21 @@ class TestConfigOut(BaseModel):
     shuffle_options: bool
     max_cheat_violations: int
     is_active: bool
+    status: TestConfigStatus = TestConfigStatus.ACTIVE
+    published_version_id: int | None = None
+    published_version_number: int | None = None
     question_count: int
     section_count: int = 0
+    review_show_section_breakdown: bool = True
+    review_show_wrong_answers: bool = True
+    review_show_correct_answers: bool = True
+    review_show_open_answers: bool = True
+    review_show_time_spent: bool = True
+    certificate_enabled: bool = False
+    badge_enabled: bool = False
+    badge_threshold_percent: float = 90.0
+    badge_asset: str | None = None
+    assessment_visibility: AssessmentVisibility = AssessmentVisibility.PUBLIC
 
 
 class QuestionCreateIn(BaseModel):
@@ -549,10 +2058,13 @@ class TestStartOut(BaseModel):
     remaining_credits: int
     max_cheat_violations: int
     questions: list[QuestionPublicOut]
+    sections: list[TestSectionOut] = Field(default_factory=list)
+    assignment_id: int | None = None
 
 
 class SubmitAttemptIn(BaseModel):
     answers: dict[int, int | list[int] | str]
+    time_spent_seconds: dict[int, int] = Field(default_factory=dict)
 
 
 class SubmitAttemptOut(BaseModel):
@@ -564,6 +2076,7 @@ class SubmitAttemptOut(BaseModel):
     success_percent: float
     remaining_credits: int
     disqualified: bool = False
+    review_available: bool = True
 
 
 class CheatViolationIn(BaseModel):
@@ -578,12 +2091,50 @@ class CheatViolationOut(BaseModel):
     result: SubmitAttemptOut | None = None
 
 
+class AwardOut(BaseModel):
+    id: int
+    award_type: AwardType
+    title: str
+    test_config_id: int
+    test_version_id: int | None = None
+    attempt_id: int
+    public_visible: bool
+    asset_svg: str | None = None
+    issued_at: dt.datetime
+
+
 class ProfileStatsOut(BaseModel):
     user: UserOut
     tests_done: int
     passed_tests: int
     failed_tests: int
     success_rate_percent: float
+    awards: list[AwardOut] = Field(default_factory=list)
+
+
+class AccountSettingsOut(BaseModel):
+    profile_public: bool = False
+    profile_picture_url: str | None = None
+    show_public_awards: bool = False
+
+
+class AccountSettingsIn(BaseModel):
+    profile_public: bool | None = None
+    profile_picture_url: str | None = Field(default=None, max_length=500)
+    show_public_awards: bool | None = None
+
+
+class PublicProfileOut(BaseModel):
+    username: str
+    profile_picture_url: str | None = None
+    profile_public: bool
+    message: str | None = None
+    show_public_awards: bool = False
+    tests_done: int | None = None
+    passed_tests: int | None = None
+    failed_tests: int | None = None
+    success_rate_percent: float | None = None
+    awards: list[AwardOut] = Field(default_factory=list)
 
 
 class AttemptAdminOut(BaseModel):
@@ -617,6 +2168,7 @@ class UserAdminUpdateIn(BaseModel):
     role: UserRole | None = None
     credits: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
+    show_public_awards: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
@@ -629,6 +2181,17 @@ class TestConfigUpdateIn(BaseModel):
     shuffle_options: bool | None = None
     max_cheat_violations: int | None = Field(default=None, ge=1, le=20)
     is_active: bool | None = None
+    status: TestConfigStatus | None = None
+    review_show_section_breakdown: bool | None = None
+    review_show_wrong_answers: bool | None = None
+    review_show_correct_answers: bool | None = None
+    review_show_open_answers: bool | None = None
+    review_show_time_spent: bool | None = None
+    certificate_enabled: bool | None = None
+    badge_enabled: bool | None = None
+    badge_threshold_percent: float | None = Field(default=None, ge=1, le=100)
+    badge_asset: str | None = None
+    assessment_visibility: AssessmentVisibility | None = None
 
 
 class QuestionUpdateIn(BaseModel):
@@ -697,9 +2260,320 @@ class TestResultHistoryOut(SocialResultOut):
 
 class SocialDashboardOut(BaseModel):
     tests: list[TestConfigOut]
+    courses: list["CourseOut"] = Field(default_factory=list)
     active_users: list[SocialActiveUserOut]
     recent_results: list[SocialResultOut]
     following_user_ids: list[int]
+    assignments: list["AssignmentUserOut"] = Field(default_factory=list)
+    learning_assignments: list["LearningAssignmentOut"] = Field(default_factory=list)
+    leaderboard: list["LearningLeaderboardOut"] = Field(default_factory=list)
+
+
+class PublishTestOut(BaseModel):
+    test_config: TestConfigOut
+    version_id: int
+    version_number: int
+
+
+class AttemptReviewAnswerOut(BaseModel):
+    question_id: int | None = None
+    question_version_id: int | None = None
+    display_order: int
+    section_title: str
+    question_text: str
+    question_type: QuestionType
+    selected_answer: dict
+    correct_answer: dict | None = None
+    open_answer_text: str | None = None
+    is_correct: bool
+    awarded_points: int
+    max_points: int
+    time_spent_seconds: int | None = None
+
+
+class AttemptReviewSectionOut(BaseModel):
+    title: str
+    answered: int
+    total: int
+    score: int
+    max_score: int
+    correct: int
+
+
+class AttemptReviewOut(BaseModel):
+    attempt_id: int
+    summary_only: bool = False
+    passed: bool
+    score: int
+    max_score: int
+    success_percent: float
+    started_at: dt.datetime
+    ended_at: dt.datetime | None
+    sections: list[AttemptReviewSectionOut] = Field(default_factory=list)
+    wrong_answers: list[AttemptReviewAnswerOut] = Field(default_factory=list)
+    answers: list[AttemptReviewAnswerOut] = Field(default_factory=list)
+    visibility: dict[str, bool] = Field(default_factory=dict)
+
+
+class QuestionAnalyticsOut(BaseModel):
+    question_id: int | None = None
+    question_version_id: int | None = None
+    test_config_id: int | None = None
+    test_version_id: int | None = None
+    section_title: str
+    question_text: str
+    question_type: QuestionType
+    attempts: int
+    correct_percent: float
+    average_score: float
+    max_score: int
+    most_chosen_wrong_answer: str | None = None
+
+
+class GroupIn(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    user_ids: list[int] = Field(default_factory=list, max_length=500)
+
+
+class GroupOut(BaseModel):
+    id: int
+    name: str
+    description: str
+    user_ids: list[int] = Field(default_factory=list)
+    member_count: int = 0
+
+
+class AssignmentCreateIn(BaseModel):
+    test_config_id: int
+    title: str = Field(min_length=1, max_length=200)
+    deadline_at: dt.datetime | None = None
+    attempts_allowed: int = Field(default=1, ge=1, le=100)
+    required: bool = True
+    pass_required: bool = True
+    consume_credits: bool = False
+    is_active: bool = True
+    user_ids: list[int] = Field(default_factory=list, max_length=500)
+    group_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class AssignmentOut(BaseModel):
+    id: int
+    test_config_id: int
+    test_version_id: int | None = None
+    title: str
+    deadline_at: dt.datetime | None = None
+    attempts_allowed: int
+    required: bool
+    pass_required: bool
+    consume_credits: bool
+    is_active: bool
+    user_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
+
+
+class AssignmentUserOut(BaseModel):
+    id: int
+    test_config: TestConfigOut
+    title: str
+    deadline_at: dt.datetime | None = None
+    attempts_allowed: int
+    attempts_used: int
+    passed: bool
+    required: bool
+    pass_required: bool
+    consume_credits: bool
+    can_start: bool
+
+
+class AssetOut(BaseModel):
+    id: int
+    filename: str
+    content_type: str
+    size_bytes: int
+    url: str | None = None
+    storage_backend: str
+    created_at: dt.datetime
+
+
+class AssetUploadUrlOut(BaseModel):
+    upload_url: str
+    method: str = "POST"
+    form_field: str = "file"
+    storage_backend: str = "local"
+    bucket: str = LEARNING_ASSET_BUCKET
+    asset: AssetOut | None = None
+    object_key: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    expires_in_seconds: int = MINIO_SIGNED_URL_SECONDS
+
+
+class CourseBlockProgressOut(BaseModel):
+    status: LearningProgressStatus = LearningProgressStatus.NOT_STARTED
+    progress_percent: float = 0.0
+    media_position_seconds: int = 0
+    media_duration_seconds: int = 0
+    violations: int = 0
+    completed_at: dt.datetime | None = None
+    attempt_id: int | None = None
+
+
+class CourseBlockOut(BaseModel):
+    id: int
+    section_id: int
+    title: str
+    block_type: CourseBlockType
+    position: int
+    required: bool
+    content: dict = Field(default_factory=dict)
+    asset: AssetOut | None = None
+    external_url: str | None = None
+    test_config: TestConfigOut | None = None
+    gate_type: CourseGateType = CourseGateType.NONE
+    completion_threshold_percent: int = 95
+    max_media_violations: int = 3
+    xp_reward: int = 10
+    locked: bool = False
+    progress: CourseBlockProgressOut | None = None
+
+
+class CourseSectionOut(BaseModel):
+    id: int
+    chapter_id: int
+    title: str
+    position: int
+    blocks: list[CourseBlockOut] = Field(default_factory=list)
+
+
+class CourseChapterOut(BaseModel):
+    id: int
+    course_id: int
+    title: str
+    position: int
+    sections: list[CourseSectionOut] = Field(default_factory=list)
+
+
+class CourseProgressOut(BaseModel):
+    status: LearningProgressStatus = LearningProgressStatus.NOT_STARTED
+    percent_complete: float = 0.0
+    started_at: dt.datetime | None = None
+    completed_at: dt.datetime | None = None
+
+
+class CourseOut(BaseModel):
+    id: int
+    title: str
+    slug: str
+    summary: str = ""
+    status: CourseStatus
+    visibility: CourseVisibility
+    cover_url: str | None = None
+    xp_reward: int = 100
+    completion_badge_enabled: bool = True
+    strict_media: bool = True
+    max_media_violations: int = 3
+    chapter_count: int = 0
+    section_count: int = 0
+    block_count: int = 0
+    required_block_count: int = 0
+    progress: CourseProgressOut | None = None
+    chapters: list[CourseChapterOut] = Field(default_factory=list)
+
+
+class CourseCreateIn(BaseModel):
+    title: str = Field(min_length=1, max_length=220)
+    summary: str = Field(default="", max_length=4000)
+    visibility: CourseVisibility = CourseVisibility.PRIVATE
+    cover_url: str | None = Field(default=None, max_length=800)
+    xp_reward: int = Field(default=100, ge=0, le=10000)
+    completion_badge_enabled: bool = True
+    strict_media: bool = True
+    max_media_violations: int = Field(default=3, ge=0, le=20)
+
+
+class CourseUpdateIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=220)
+    summary: str | None = Field(default=None, max_length=4000)
+    visibility: CourseVisibility | None = None
+    status: CourseStatus | None = None
+    cover_url: str | None = Field(default=None, max_length=800)
+    xp_reward: int | None = Field(default=None, ge=0, le=10000)
+    completion_badge_enabled: bool | None = None
+    strict_media: bool | None = None
+    max_media_violations: int | None = Field(default=None, ge=0, le=20)
+
+
+class CourseChapterIn(BaseModel):
+    title: str = Field(min_length=1, max_length=220)
+    position: int | None = Field(default=None, ge=1, le=1000)
+
+
+class CourseSectionIn(BaseModel):
+    title: str = Field(min_length=1, max_length=220)
+    position: int | None = Field(default=None, ge=1, le=1000)
+
+
+class CourseBlockIn(BaseModel):
+    section_id: int | None = None
+    title: str = Field(min_length=1, max_length=220)
+    block_type: CourseBlockType = CourseBlockType.RICH_TEXT
+    position: int | None = Field(default=None, ge=1, le=2000)
+    required: bool = True
+    content: dict = Field(default_factory=dict)
+    asset_id: int | None = None
+    external_url: str | None = Field(default=None, max_length=1000)
+    test_config_id: int | None = None
+    gate_type: CourseGateType = CourseGateType.NONE
+    completion_threshold_percent: int = Field(default=95, ge=1, le=100)
+    max_media_violations: int = Field(default=3, ge=0, le=20)
+    xp_reward: int = Field(default=10, ge=0, le=5000)
+
+
+class CourseBlockProgressIn(BaseModel):
+    progress_percent: float = Field(default=0.0, ge=0, le=100)
+    media_position_seconds: int = Field(default=0, ge=0)
+    media_duration_seconds: int = Field(default=0, ge=0)
+    completed: bool = False
+    violation_reason: str | None = Field(default=None, max_length=120)
+
+
+class LearningAssignmentCreateIn(BaseModel):
+    target_type: LearningAssignmentTargetType
+    course_id: int | None = None
+    test_config_id: int | None = None
+    title: str = Field(min_length=1, max_length=220)
+    deadline_at: dt.datetime | None = None
+    required: bool = True
+    pass_required: bool = True
+    consume_credits: bool = False
+    is_active: bool = True
+    user_ids: list[int] = Field(default_factory=list, max_length=500)
+    group_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class LearningAssignmentOut(BaseModel):
+    id: int
+    target_type: LearningAssignmentTargetType
+    course: CourseOut | None = None
+    test_config: TestConfigOut | None = None
+    title: str
+    deadline_at: dt.datetime | None = None
+    required: bool
+    pass_required: bool
+    consume_credits: bool
+    is_active: bool
+    user_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
+    can_start: bool = True
+
+
+class LearningLeaderboardOut(BaseModel):
+    user_id: int
+    username: str
+    xp: int
+    completed_courses: int
+    completed_blocks: int
+    passed_assessments: int
 
 
 def serialize_user(user: User) -> UserOut:
@@ -710,22 +2584,58 @@ def serialize_user(user: User) -> UserOut:
         role=UserRole(user.role),
         credits=user.credits,
         is_active=user.is_active,
+        profile_public=bool(getattr(user, "profile_public", False)),
+        profile_picture_url=getattr(user, "profile_picture_url", None),
+        show_public_awards=bool(user.show_public_awards),
     )
 
 
+def profile_attempt_totals(db: Session, user: User) -> tuple[int, int, int, float]:
+    attempts = db.scalars(select(Attempt).where(Attempt.user_id == user.id)).all()
+    finalized_attempts = [item for item in attempts if item.status != AttemptStatus.IN_PROGRESS.value]
+    tests_done = len(finalized_attempts)
+    passed_tests = len([item for item in finalized_attempts if item.passed])
+    failed_tests = tests_done - passed_tests
+    success_rate = (passed_tests / tests_done * 100) if tests_done else 0.0
+    return tests_done, passed_tests, failed_tests, round(success_rate, 2)
+
+
+def apply_public_award_visibility(db: Session, user: User, visible: bool) -> None:
+    user.show_public_awards = visible
+    awards = db.scalars(select(Award).where(Award.user_id == user.id)).all()
+    for award in awards:
+        award.public_visible = visible
+
+
 def serialize_test_config(config: TestConfig) -> TestConfigOut:
+    version = active_test_version(config)
+    source = version or config
+    status_value = config.status or (TestConfigStatus.ACTIVE.value if config.is_active else TestConfigStatus.INACTIVE.value)
     return TestConfigOut(
         id=config.id,
-        topic_name=config.topic_name,
-        level_name=config.level_name,
-        duration_seconds=config.duration_seconds,
-        passing_percent=config.passing_percent,
-        questions_per_attempt=int(config.questions_per_attempt or 0),
-        shuffle_options=bool(config.shuffle_options),
-        max_cheat_violations=max(int(config.max_cheat_violations or MAX_CHEAT_VIOLATIONS), 1),
-        is_active=config.is_active,
+        topic_name=source.topic_name,
+        level_name=source.level_name,
+        duration_seconds=source.duration_seconds,
+        passing_percent=source.passing_percent,
+        questions_per_attempt=int(source.questions_per_attempt or 0),
+        shuffle_options=bool(source.shuffle_options),
+        max_cheat_violations=max(int(source.max_cheat_violations or MAX_CHEAT_VIOLATIONS), 1),
+        is_active=config.is_active and status_value == TestConfigStatus.ACTIVE.value,
+        status=TestConfigStatus(status_value),
+        published_version_id=config.published_version_id,
+        published_version_number=int(version.version_number) if version else None,
         question_count=len(config.questions),
         section_count=len(config.sections),
+        review_show_section_breakdown=bool(getattr(source, "review_show_section_breakdown", True)),
+        review_show_wrong_answers=bool(getattr(source, "review_show_wrong_answers", True)),
+        review_show_correct_answers=bool(getattr(source, "review_show_correct_answers", True)),
+        review_show_open_answers=bool(getattr(source, "review_show_open_answers", True)),
+        review_show_time_spent=bool(getattr(source, "review_show_time_spent", True)),
+        certificate_enabled=bool(getattr(source, "certificate_enabled", False)),
+        badge_enabled=bool(getattr(source, "badge_enabled", False)),
+        badge_threshold_percent=float(getattr(source, "badge_threshold_percent", 90.0) or 90.0),
+        badge_asset=getattr(source, "badge_asset", None),
+        assessment_visibility=AssessmentVisibility(getattr(source, "assessment_visibility", AssessmentVisibility.PUBLIC.value) or AssessmentVisibility.PUBLIC.value),
     )
 
 
@@ -756,6 +2666,282 @@ def serialize_question_admin(question: Question) -> QuestionAdminOut:
         correct_index=question.correct_index,
         correct_indices=correct_indices,
         accepted_answers=accepted_answers,
+    )
+
+
+def serialize_asset(asset: Asset | None) -> AssetOut | None:
+    if asset is None:
+        return None
+    return AssetOut(
+        id=asset.id,
+        filename=asset.filename,
+        content_type=asset.content_type,
+        size_bytes=int(asset.size_bytes or 0),
+        url=asset_url(asset),
+        storage_backend=asset.storage_backend,
+        created_at=asset.created_at,
+    )
+
+
+def course_ordered_blocks(course: Course) -> list[CourseBlock]:
+    blocks: list[CourseBlock] = []
+    chapters = sorted(course.chapters, key=lambda item: (int(item.position or 0), int(item.id or 0)))
+    for chapter in chapters:
+        sections = sorted(chapter.sections, key=lambda item: (int(item.position or 0), int(item.id or 0)))
+        for section in sections:
+            section_blocks = sorted(section.blocks, key=lambda item: (int(item.position or 0), int(item.id or 0)))
+            blocks.extend(section_blocks)
+    return blocks
+
+
+def required_course_blocks(course: Course) -> list[CourseBlock]:
+    return [block for block in course_ordered_blocks(course) if block.required]
+
+
+def user_ids_for_learning_assignment(db: Session, assignment: LearningAssignment) -> set[int]:
+    user_ids = {
+        recipient.recipient_id
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.USER.value
+    }
+    group_ids = [
+        recipient.recipient_id
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.GROUP.value
+    ]
+    if group_ids:
+        member_ids = db.scalars(select(GroupMembership.user_id).where(GroupMembership.group_id.in_(group_ids))).all()
+        user_ids.update(int(item) for item in member_ids)
+    return {int(item) for item in user_ids}
+
+
+def user_has_learning_assignment(db: Session, target_type: LearningAssignmentTargetType, target_id: int, user: User) -> bool:
+    query = select(LearningAssignment).where(
+        LearningAssignment.target_type == target_type.value,
+        LearningAssignment.is_active.is_(True),
+    )
+    if target_type == LearningAssignmentTargetType.COURSE:
+        query = query.where(LearningAssignment.course_id == target_id)
+    else:
+        query = query.where(LearningAssignment.test_config_id == target_id)
+    for assignment in db.scalars(query).all():
+        if user.id in user_ids_for_learning_assignment(db, assignment):
+            return True
+    return False
+
+
+def user_can_access_course(db: Session, course: Course, user: User) -> bool:
+    if user.role in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}:
+        return True
+    if course.status != CourseStatus.PUBLISHED.value:
+        return False
+    if course.visibility == CourseVisibility.PUBLIC.value:
+        return True
+    if course.visibility == CourseVisibility.ASSIGNMENT_ONLY.value:
+        return user_has_learning_assignment(db, LearningAssignmentTargetType.COURSE, course.id, user)
+    return False
+
+
+def get_course_progress(db: Session, course: Course, user: User, *, create: bool = False) -> CourseProgress | None:
+    progress = db.scalar(select(CourseProgress).where(CourseProgress.course_id == course.id, CourseProgress.user_id == user.id))
+    if progress is None and create:
+        progress = CourseProgress(course_id=course.id, user_id=user.id, status=LearningProgressStatus.IN_PROGRESS.value)
+        db.add(progress)
+        db.flush()
+    return progress
+
+
+def get_block_progress(db: Session, course: Course, block: CourseBlock, user: User, *, create: bool = False) -> CourseBlockProgress | None:
+    progress = db.scalar(
+        select(CourseBlockProgress).where(
+            CourseBlockProgress.course_id == course.id,
+            CourseBlockProgress.block_id == block.id,
+            CourseBlockProgress.user_id == user.id,
+        )
+    )
+    if progress is None and create:
+        progress = CourseBlockProgress(course_id=course.id, block_id=block.id, user_id=user.id)
+        db.add(progress)
+        db.flush()
+    return progress
+
+
+def award_learning_xp(
+    db: Session,
+    user: User,
+    *,
+    event_type: str,
+    xp: int,
+    unique_key: str,
+    course_id: int | None = None,
+    block_id: int | None = None,
+    test_config_id: int | None = None,
+    attempt_id: int | None = None,
+    metadata: dict | None = None,
+) -> None:
+    if xp <= 0 or db.scalar(select(LearningEvent).where(LearningEvent.unique_key == unique_key)) is not None:
+        return
+    db.add(
+        LearningEvent(
+            user_id=user.id,
+            course_id=course_id,
+            block_id=block_id,
+            test_config_id=test_config_id,
+            attempt_id=attempt_id,
+            event_type=event_type,
+            xp=int(xp),
+            unique_key=unique_key,
+            metadata_json=json.dumps(metadata or {}),
+        )
+    )
+
+
+def course_block_is_locked(db: Session, course: Course, block: CourseBlock, user: User) -> bool:
+    progress = get_course_progress(db, course, user)
+    if block.gate_type == CourseGateType.AFTER_COMPLETION.value:
+        return progress is None or progress.status != LearningProgressStatus.COMPLETED.value
+    ordered = course_ordered_blocks(course)
+    previous_required = [item for item in ordered if item.required and item.id != block.id]
+    for item in ordered:
+        if item.id == block.id:
+            break
+        if item.required:
+            previous_progress = get_block_progress(db, course, item, user)
+            if previous_progress is None or previous_progress.status != LearningProgressStatus.COMPLETED.value:
+                return True
+    return False
+
+
+def refresh_course_completion(db: Session, course: Course, user: User) -> CourseProgress:
+    progress = get_course_progress(db, course, user, create=True)
+    required_blocks = required_course_blocks(course)
+    completed = 0
+    for block in required_blocks:
+        block_progress = get_block_progress(db, course, block, user)
+        if block_progress is not None and block_progress.status == LearningProgressStatus.COMPLETED.value:
+            completed += 1
+    percent = (completed / len(required_blocks) * 100) if required_blocks else 100.0
+    progress.percent_complete = round(percent, 2)
+    progress.updated_at = dt.datetime.utcnow()
+    if percent >= 100:
+        progress.status = LearningProgressStatus.COMPLETED.value
+        if progress.completed_at is None:
+            progress.completed_at = dt.datetime.utcnow()
+        if not progress.xp_awarded:
+            award_learning_xp(
+                db,
+                user,
+                event_type="course_completed",
+                xp=max(int(course.xp_reward or 0), 0),
+                unique_key=f"course:{course.id}:complete:user:{user.id}",
+                course_id=course.id,
+            )
+            progress.xp_awarded = True
+    else:
+        progress.status = LearningProgressStatus.IN_PROGRESS.value
+    return progress
+
+
+def serialize_course_progress(progress: CourseProgress | None) -> CourseProgressOut:
+    if progress is None:
+        return CourseProgressOut()
+    return CourseProgressOut(
+        status=LearningProgressStatus(progress.status),
+        percent_complete=round(float(progress.percent_complete or 0.0), 2),
+        started_at=progress.started_at,
+        completed_at=progress.completed_at,
+    )
+
+
+def serialize_block_progress(progress: CourseBlockProgress | None) -> CourseBlockProgressOut:
+    if progress is None:
+        return CourseBlockProgressOut()
+    return CourseBlockProgressOut(
+        status=LearningProgressStatus(progress.status),
+        progress_percent=round(float(progress.progress_percent or 0.0), 2),
+        media_position_seconds=int(progress.media_position_seconds or 0),
+        media_duration_seconds=int(progress.media_duration_seconds or 0),
+        violations=int(progress.violations or 0),
+        completed_at=progress.completed_at,
+        attempt_id=progress.attempt_id,
+    )
+
+
+def serialize_course(
+    db: Session,
+    course: Course,
+    *,
+    user: User | None = None,
+    include_structure: bool = False,
+) -> CourseOut:
+    blocks = course_ordered_blocks(course)
+    required_blocks_count = len([block for block in blocks if block.required])
+    progress = get_course_progress(db, course, user) if user is not None else None
+    chapters_out: list[CourseChapterOut] = []
+    if include_structure:
+        for chapter in sorted(course.chapters, key=lambda item: (int(item.position or 0), int(item.id or 0))):
+            sections_out = []
+            for section in sorted(chapter.sections, key=lambda item: (int(item.position or 0), int(item.id or 0))):
+                blocks_out = []
+                for block in sorted(section.blocks, key=lambda item: (int(item.position or 0), int(item.id or 0))):
+                    block_progress = get_block_progress(db, course, block, user) if user is not None else None
+                    locked = course_block_is_locked(db, course, block, user) if user is not None else False
+                    blocks_out.append(
+                        CourseBlockOut(
+                            id=block.id,
+                            section_id=section.id,
+                            title=block.title,
+                            block_type=CourseBlockType(block.block_type),
+                            position=max(int(block.position or 1), 1),
+                            required=bool(block.required),
+                            content=parse_json_object(block.content_json),
+                            asset=serialize_asset(block.asset),
+                            external_url=block.external_url,
+                            test_config=serialize_test_config(block.test_config) if block.test_config else None,
+                            gate_type=CourseGateType(block.gate_type),
+                            completion_threshold_percent=max(min(int(block.completion_threshold_percent or 95), 100), 1),
+                            max_media_violations=max(int(block.max_media_violations or 0), 0),
+                            xp_reward=max(int(block.xp_reward or 0), 0),
+                            locked=locked,
+                            progress=serialize_block_progress(block_progress),
+                        )
+                    )
+                sections_out.append(
+                    CourseSectionOut(
+                        id=section.id,
+                        chapter_id=chapter.id,
+                        title=section.title,
+                        position=max(int(section.position or 1), 1),
+                        blocks=blocks_out,
+                    )
+                )
+            chapters_out.append(
+                CourseChapterOut(
+                    id=chapter.id,
+                    course_id=course.id,
+                    title=chapter.title,
+                    position=max(int(chapter.position or 1), 1),
+                    sections=sections_out,
+                )
+            )
+    return CourseOut(
+        id=course.id,
+        title=course.title,
+        slug=course.slug,
+        summary=course.summary or "",
+        status=CourseStatus(course.status),
+        visibility=CourseVisibility(course.visibility),
+        cover_url=course.cover_url or asset_url(db.get(Asset, course.cover_asset_id)) if course.cover_asset_id else course.cover_url,
+        xp_reward=max(int(course.xp_reward or 0), 0),
+        completion_badge_enabled=bool(course.completion_badge_enabled),
+        strict_media=bool(course.strict_media),
+        max_media_violations=max(int(course.max_media_violations or 0), 0),
+        chapter_count=len(course.chapters),
+        section_count=sum(len(chapter.sections) for chapter in course.chapters),
+        block_count=len(blocks),
+        required_block_count=required_blocks_count,
+        progress=serialize_course_progress(progress) if user is not None else None,
+        chapters=chapters_out,
     )
 
 
@@ -826,13 +3012,124 @@ def serialize_social_comment(comment: TestComment, user: User | None) -> SocialC
     )
 
 
+def serialize_learning_assignment(db: Session, assignment: LearningAssignment, user: User | None = None) -> LearningAssignmentOut:
+    user_ids = [
+        int(recipient.recipient_id)
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.USER.value
+    ]
+    group_ids = [
+        int(recipient.recipient_id)
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.GROUP.value
+    ]
+    course = db.get(Course, assignment.course_id) if assignment.course_id else None
+    config = db.get(TestConfig, assignment.test_config_id) if assignment.test_config_id else None
+    can_start = bool(assignment.is_active)
+    if user is not None and assignment.deadline_at and assignment.deadline_at < dt.datetime.utcnow():
+        can_start = False
+    return LearningAssignmentOut(
+        id=assignment.id,
+        target_type=LearningAssignmentTargetType(assignment.target_type),
+        course=serialize_course(db, course, user=user, include_structure=False) if course else None,
+        test_config=serialize_test_config(config) if config else None,
+        title=assignment.title,
+        deadline_at=assignment.deadline_at,
+        required=bool(assignment.required),
+        pass_required=bool(assignment.pass_required),
+        consume_credits=bool(assignment.consume_credits),
+        is_active=bool(assignment.is_active),
+        user_ids=sorted(user_ids),
+        group_ids=sorted(group_ids),
+        can_start=can_start,
+    )
+
+
+def current_user_learning_assignments(db: Session, user: User) -> list[LearningAssignmentOut]:
+    assignments = db.scalars(select(LearningAssignment).where(LearningAssignment.is_active.is_(True)).order_by(LearningAssignment.id.desc())).all()
+    output = []
+    for assignment in assignments:
+        if user.id not in user_ids_for_learning_assignment(db, assignment):
+            continue
+        output.append(serialize_learning_assignment(db, assignment, user=user))
+    return output
+
+
+def learning_leaderboard(db: Session, limit: int = 25) -> list[LearningLeaderboardOut]:
+    xp_rows = db.execute(
+        select(LearningEvent.user_id, func.coalesce(func.sum(LearningEvent.xp), 0))
+        .group_by(LearningEvent.user_id)
+        .order_by(func.coalesce(func.sum(LearningEvent.xp), 0).desc())
+        .limit(limit)
+    ).all()
+    if not xp_rows:
+        return []
+    user_ids = [int(row[0]) for row in xp_rows]
+    users = db.scalars(select(User).where(User.id.in_(user_ids))).all()
+    user_map = {user.id: user for user in users}
+    completed_courses = {
+        int(row[0]): int(row[1])
+        for row in db.execute(
+            select(CourseProgress.user_id, func.count(CourseProgress.id))
+            .where(CourseProgress.status == LearningProgressStatus.COMPLETED.value, CourseProgress.user_id.in_(user_ids))
+            .group_by(CourseProgress.user_id)
+        ).all()
+    }
+    completed_blocks = {
+        int(row[0]): int(row[1])
+        for row in db.execute(
+            select(CourseBlockProgress.user_id, func.count(CourseBlockProgress.id))
+            .where(CourseBlockProgress.status == LearningProgressStatus.COMPLETED.value, CourseBlockProgress.user_id.in_(user_ids))
+            .group_by(CourseBlockProgress.user_id)
+        ).all()
+    }
+    passed_assessments = {
+        int(row[0]): int(row[1])
+        for row in db.execute(
+            select(Attempt.user_id, func.count(Attempt.id))
+            .where(Attempt.user_id.in_(user_ids), Attempt.passed.is_(True), Attempt.status != AttemptStatus.IN_PROGRESS.value)
+            .group_by(Attempt.user_id)
+        ).all()
+    }
+    output = []
+    for user_id, xp in xp_rows:
+        user = user_map.get(int(user_id))
+        if user is None:
+            continue
+        output.append(
+            LearningLeaderboardOut(
+                user_id=user.id,
+                username=user.username,
+                xp=int(xp or 0),
+                completed_courses=completed_courses.get(user.id, 0),
+                completed_blocks=completed_blocks.get(user.id, 0),
+                passed_assessments=passed_assessments.get(user.id, 0),
+            )
+        )
+    return output
+
+
 def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOut:
     tests = db.scalars(
         select(TestConfig)
-        .where(TestConfig.is_active.is_(True))
+        .where(
+            TestConfig.is_active.is_(True),
+            TestConfig.status == TestConfigStatus.ACTIVE.value,
+            TestConfig.published_version_id.is_not(None),
+            TestConfig.assessment_visibility == AssessmentVisibility.PUBLIC.value,
+        )
         .order_by(TestConfig.topic_name.asc(), TestConfig.level_name.asc())
     ).all()
     tests_out = [serialize_test_config(item) for item in tests]
+    courses = db.scalars(
+        select(Course)
+        .where(
+            Course.status == CourseStatus.PUBLISHED.value,
+            Course.visibility == CourseVisibility.PUBLIC.value,
+        )
+        .order_by(Course.title.asc())
+    ).all()
+    courses_out = [serialize_course(db, course, user=current_user, include_structure=False) for course in courses]
 
     following_ids = db.scalars(
         select(UserFollow.following_id).where(UserFollow.follower_id == current_user.id)
@@ -948,9 +3245,13 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
 
     return SocialDashboardOut(
         tests=tests_out,
+        courses=courses_out,
         active_users=active_users[:30],
         recent_results=recent_results,
         following_user_ids=following_user_ids,
+        assignments=current_user_assignments(db, current_user),
+        learning_assignments=current_user_learning_assignments(db, current_user),
+        leaderboard=learning_leaderboard(db, 10),
     )
 
 
@@ -986,12 +3287,12 @@ def require_roles(*allowed_roles: UserRole):
 
 
 app = FastAPI(
-    title="Testing Platform API",
+    title="Learning Platform API",
     description=(
-        "Central API for desktop and web clients. "
-        "Includes shared users, admin/super-admin RBAC, credits, test timers, pass-rate rules, and profile stats."
+        "Central API for web learning clients. "
+        "Includes users, courses, reusable assessments, media-backed learning, assignments, XP, and profile stats."
     ),
-    version="1.0.0",
+    version="3.0.0",
 )
 
 
@@ -1004,7 +3305,14 @@ def ensure_schema_columns() -> None:
     config_columns = {column["name"] for column in inspector.get_columns("test_configs")}
     question_columns = {column["name"] for column in inspector.get_columns("questions")}
     attempt_columns = {column["name"] for column in inspector.get_columns("attempts")}
+    user_columns = {column["name"] for column in inspector.get_columns("users")} if "users" in table_names else set()
     with engine.begin() as connection:
+        if "profile_public" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN profile_public BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "profile_picture_url" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN profile_picture_url VARCHAR(500)"))
+        if "show_public_awards" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN show_public_awards BOOLEAN NOT NULL DEFAULT FALSE"))
         if "questions_per_attempt" not in config_columns:
             connection.execute(text("ALTER TABLE test_configs ADD COLUMN questions_per_attempt INTEGER NOT NULL DEFAULT 0"))
         if "shuffle_options" not in config_columns:
@@ -1015,6 +3323,29 @@ def ensure_schema_columns() -> None:
                     f"ALTER TABLE test_configs ADD COLUMN max_cheat_violations INTEGER NOT NULL DEFAULT {MAX_CHEAT_VIOLATIONS}"
                 )
             )
+        if "status" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'active'"))
+        if "published_version_id" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN published_version_id INTEGER"))
+        if "updated_at" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN updated_at TIMESTAMP"))
+        for column_name, default_value in {
+            "review_show_section_breakdown": "TRUE",
+            "review_show_wrong_answers": "TRUE",
+            "review_show_correct_answers": "TRUE",
+            "review_show_open_answers": "TRUE",
+            "review_show_time_spent": "TRUE",
+            "certificate_enabled": "FALSE",
+            "badge_enabled": "FALSE",
+        }.items():
+            if column_name not in config_columns:
+                connection.execute(text(f"ALTER TABLE test_configs ADD COLUMN {column_name} BOOLEAN NOT NULL DEFAULT {default_value}"))
+        if "badge_threshold_percent" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN badge_threshold_percent FLOAT NOT NULL DEFAULT 90.0"))
+        if "badge_asset" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN badge_asset TEXT"))
+        if "assessment_visibility" not in config_columns:
+            connection.execute(text("ALTER TABLE test_configs ADD COLUMN assessment_visibility VARCHAR(30) NOT NULL DEFAULT 'public'"))
         if "question_type" not in question_columns:
             connection.execute(
                 text("ALTER TABLE questions ADD COLUMN question_type VARCHAR(30) NOT NULL DEFAULT 'one_answer'")
@@ -1023,6 +3354,12 @@ def ensure_schema_columns() -> None:
             connection.execute(text("ALTER TABLE questions ADD COLUMN points INTEGER NOT NULL DEFAULT 1"))
         if "section_id" not in question_columns:
             connection.execute(text("ALTER TABLE questions ADD COLUMN section_id INTEGER"))
+        if "current_version_id" not in question_columns:
+            connection.execute(text("ALTER TABLE questions ADD COLUMN current_version_id INTEGER"))
+        if "created_at" not in question_columns:
+            connection.execute(text("ALTER TABLE questions ADD COLUMN created_at TIMESTAMP"))
+        if "updated_at" not in question_columns:
+            connection.execute(text("ALTER TABLE questions ADD COLUMN updated_at TIMESTAMP"))
         if "max_score" not in attempt_columns:
             connection.execute(text("ALTER TABLE attempts ADD COLUMN max_score INTEGER NOT NULL DEFAULT 0"))
             connection.execute(text("UPDATE attempts SET max_score = total_questions WHERE max_score = 0"))
@@ -1032,6 +3369,16 @@ def ensure_schema_columns() -> None:
             connection.execute(text("ALTER TABLE attempts ADD COLUMN cheat_violations INTEGER NOT NULL DEFAULT 0"))
         if "disqualified" not in attempt_columns:
             connection.execute(text("ALTER TABLE attempts ADD COLUMN disqualified BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "test_version_id" not in attempt_columns:
+            connection.execute(text("ALTER TABLE attempts ADD COLUMN test_version_id INTEGER"))
+        if "assignment_id" not in attempt_columns:
+            connection.execute(text("ALTER TABLE attempts ADD COLUMN assignment_id INTEGER"))
+        if "legacy_summary_only" not in attempt_columns:
+            connection.execute(text("ALTER TABLE attempts ADD COLUMN legacy_summary_only BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "test_versions" in table_names:
+            version_columns = {column["name"] for column in inspector.get_columns("test_versions")}
+            if "assessment_visibility" not in version_columns:
+                connection.execute(text("ALTER TABLE test_versions ADD COLUMN assessment_visibility VARCHAR(30) NOT NULL DEFAULT 'public'"))
 
 
 def ensure_default_test_sections() -> None:
@@ -1061,10 +3408,36 @@ def ensure_default_test_sections() -> None:
             db.commit()
 
 
+def ensure_published_versions() -> None:
+    with SessionLocal() as db:
+        changed = False
+        configs = db.scalars(select(TestConfig).order_by(TestConfig.id.asc())).all()
+        for config in configs:
+            if not config.status:
+                config.status = TestConfigStatus.ACTIVE.value if config.is_active else TestConfigStatus.INACTIVE.value
+                changed = True
+            for question in config.questions:
+                if question.current_version_id is None:
+                    ensure_question_version(db, question)
+                    changed = True
+            if config.is_active and config.status == TestConfigStatus.ACTIVE.value and config.published_version_id is None and config.questions:
+                publish_test_version(db, config)
+                changed = True
+        legacy_attempts = db.scalars(
+            select(Attempt).where(Attempt.test_version_id.is_(None), Attempt.status != AttemptStatus.IN_PROGRESS.value)
+        ).all()
+        for attempt in legacy_attempts:
+            attempt.legacy_summary_only = True
+            changed = True
+        if changed:
+            db.commit()
+
+
 def initialize_database() -> None:
     Base.metadata.create_all(bind=engine)
     ensure_schema_columns()
     ensure_default_test_sections()
+    ensure_published_versions()
 
 
 @app.on_event("startup")
@@ -1221,6 +3594,8 @@ def admin_update_user(
         user.credits = payload.credits
     if payload.is_active is not None:
         user.is_active = payload.is_active
+    if payload.show_public_awards is not None:
+        user.show_public_awards = payload.show_public_awards
     if payload.password is not None and payload.password.strip():
         user.password_hash = hash_password(payload.password)
 
@@ -1283,6 +3658,7 @@ def admin_upsert_test_config(
     _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
     db: Annotated[Session, Depends(get_db)],
 ):
+    badge_asset = sanitize_badge_svg_asset(payload.badge_asset)
     existing = db.scalar(
         select(TestConfig).where(
             TestConfig.topic_name == payload.topic_name.strip(),
@@ -1295,7 +3671,19 @@ def admin_upsert_test_config(
         existing.questions_per_attempt = payload.questions_per_attempt
         existing.shuffle_options = payload.shuffle_options
         existing.max_cheat_violations = payload.max_cheat_violations
-        existing.is_active = payload.is_active
+        existing.status = payload.status.value
+        existing.is_active = payload.status == TestConfigStatus.ACTIVE and payload.is_active
+        existing.review_show_section_breakdown = payload.review_show_section_breakdown
+        existing.review_show_wrong_answers = payload.review_show_wrong_answers
+        existing.review_show_correct_answers = payload.review_show_correct_answers
+        existing.review_show_open_answers = payload.review_show_open_answers
+        existing.review_show_time_spent = payload.review_show_time_spent
+        existing.certificate_enabled = payload.certificate_enabled
+        existing.badge_enabled = payload.badge_enabled
+        existing.badge_threshold_percent = payload.badge_threshold_percent
+        existing.badge_asset = badge_asset
+        existing.assessment_visibility = payload.assessment_visibility.value
+        existing.updated_at = dt.datetime.utcnow()
         if not existing.sections:
             db.add(
                 TestSection(
@@ -1318,7 +3706,18 @@ def admin_upsert_test_config(
         questions_per_attempt=payload.questions_per_attempt,
         shuffle_options=payload.shuffle_options,
         max_cheat_violations=payload.max_cheat_violations,
-        is_active=payload.is_active,
+        is_active=False,
+        status=payload.status.value,
+        review_show_section_breakdown=payload.review_show_section_breakdown,
+        review_show_wrong_answers=payload.review_show_wrong_answers,
+        review_show_correct_answers=payload.review_show_correct_answers,
+        review_show_open_answers=payload.review_show_open_answers,
+        review_show_time_spent=payload.review_show_time_spent,
+        certificate_enabled=payload.certificate_enabled,
+        badge_enabled=payload.badge_enabled,
+        badge_threshold_percent=payload.badge_threshold_percent,
+        badge_asset=badge_asset,
+        assessment_visibility=payload.assessment_visibility.value,
     )
     db.add(config)
     db.flush()
@@ -1371,11 +3770,54 @@ def admin_update_test_config(
     if payload.max_cheat_violations is not None:
         config.max_cheat_violations = payload.max_cheat_violations
     if payload.is_active is not None:
-        config.is_active = payload.is_active
+        config.is_active = payload.is_active and config.status == TestConfigStatus.ACTIVE.value
+    if payload.status is not None:
+        config.status = payload.status.value
+        config.is_active = payload.status == TestConfigStatus.ACTIVE and config.published_version_id is not None
+    if payload.review_show_section_breakdown is not None:
+        config.review_show_section_breakdown = payload.review_show_section_breakdown
+    if payload.review_show_wrong_answers is not None:
+        config.review_show_wrong_answers = payload.review_show_wrong_answers
+    if payload.review_show_correct_answers is not None:
+        config.review_show_correct_answers = payload.review_show_correct_answers
+    if payload.review_show_open_answers is not None:
+        config.review_show_open_answers = payload.review_show_open_answers
+    if payload.review_show_time_spent is not None:
+        config.review_show_time_spent = payload.review_show_time_spent
+    if payload.certificate_enabled is not None:
+        config.certificate_enabled = payload.certificate_enabled
+    if payload.badge_enabled is not None:
+        config.badge_enabled = payload.badge_enabled
+    if payload.badge_threshold_percent is not None:
+        config.badge_threshold_percent = payload.badge_threshold_percent
+    if "badge_asset" in payload.model_fields_set:
+        config.badge_asset = sanitize_badge_svg_asset(payload.badge_asset)
+    if payload.assessment_visibility is not None:
+        config.assessment_visibility = payload.assessment_visibility.value
+    config.updated_at = dt.datetime.utcnow()
 
     db.commit()
     db.refresh(config)
     return serialize_test_config(config)
+
+
+@app.post("/admin/test-configs/{test_config_id}/publish", response_model=PublishTestOut)
+def admin_publish_test_config(
+    test_config_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    config = db.get(TestConfig, test_config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Test config not found.")
+    version = publish_test_version(db, config)
+    db.commit()
+    db.refresh(config)
+    return PublishTestOut(
+        test_config=serialize_test_config(config),
+        version_id=version.id,
+        version_number=version.version_number,
+    )
 
 
 @app.delete("/admin/test-configs/{test_config_id}")
@@ -1521,6 +3963,9 @@ def admin_add_question(
         points=payload.points,
     )
     db.add(question)
+    db.flush()
+    create_question_version(db, question)
+    config.updated_at = dt.datetime.utcnow()
     db.commit()
     db.refresh(question)
     return QuestionPublicOut(
@@ -1590,6 +4035,8 @@ def admin_update_question(
     question.question_type = question_type.value
     question.correct_index = correct_indices[0] if correct_indices else 0
     question.options_json = build_question_payload(options, correct_indices, accepted_answers)
+    create_question_version(db, question)
+    question.test_config.updated_at = dt.datetime.utcnow()
 
     db.commit()
     db.refresh(question)
@@ -1621,6 +4068,7 @@ def admin_batch_update_questions(
             question.section_id = section.id
         if payload.points is not None:
             question.points = payload.points
+        create_question_version(db, question)
     db.commit()
     for question in questions:
         db.refresh(question)
@@ -1657,63 +4105,1174 @@ def admin_delete_question(
     return {"deleted": True}
 
 
+@app.get("/admin/question-analytics", response_model=list[QuestionAnalyticsOut])
+def admin_question_analytics(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+    test_config_id: int | None = Query(default=None),
+    section_title: str | None = Query(default=None),
+    question_id: int | None = Query(default=None),
+    test_version_id: int | None = Query(default=None),
+):
+    query = (
+        select(AttemptAnswer, Attempt)
+        .join(Attempt, AttemptAnswer.attempt_id == Attempt.id)
+        .where(Attempt.status != AttemptStatus.IN_PROGRESS.value)
+    )
+    if test_config_id is not None:
+        query = query.where(Attempt.test_config_id == test_config_id)
+    if question_id is not None:
+        query = query.where(AttemptAnswer.question_id == question_id)
+    if test_version_id is not None:
+        query = query.where(Attempt.test_version_id == test_version_id)
+    if section_title:
+        query = query.where(func.lower(AttemptAnswer.section_title) == section_title.strip().lower())
+    rows = db.execute(query).all()
+    grouped: dict[tuple[int | None, int | None], dict] = {}
+    for answer, attempt in rows:
+        key = (answer.question_id, answer.question_version_id)
+        item = grouped.setdefault(
+            key,
+            {
+                "question_id": answer.question_id,
+                "question_version_id": answer.question_version_id,
+                "test_config_id": attempt.test_config_id,
+                "test_version_id": attempt.test_version_id,
+                "section_title": answer.section_title,
+                "question_text": answer.question_text,
+                "question_type": parse_question_type(answer.question_type),
+                "attempts": 0,
+                "correct": 0,
+                "score": 0,
+                "max_score": max(int(answer.max_points or 1), 1),
+                "wrong_choices": {},
+            },
+        )
+        item["attempts"] += 1
+        item["correct"] += 1 if answer.is_correct else 0
+        item["score"] += int(answer.awarded_points or 0)
+        item["max_score"] = max(item["max_score"], max(int(answer.max_points or 1), 1))
+        if not answer.is_correct:
+            selected = parse_answer_json(answer.selected_answer_json)
+            text_value = selected.get("text")
+            if isinstance(text_value, list):
+                label = ", ".join(str(item) for item in text_value if str(item).strip())
+            else:
+                label = str(text_value or answer.open_answer_text or "").strip()
+            if label:
+                item["wrong_choices"][label] = item["wrong_choices"].get(label, 0) + 1
+
+    output = []
+    for item in grouped.values():
+        attempts = max(int(item["attempts"]), 1)
+        wrong_choices = item["wrong_choices"]
+        most_wrong = max(wrong_choices.items(), key=lambda pair: pair[1])[0] if wrong_choices else None
+        output.append(
+            QuestionAnalyticsOut(
+                question_id=item["question_id"],
+                question_version_id=item["question_version_id"],
+                test_config_id=item["test_config_id"],
+                test_version_id=item["test_version_id"],
+                section_title=item["section_title"],
+                question_text=item["question_text"],
+                question_type=item["question_type"],
+                attempts=item["attempts"],
+                correct_percent=round((item["correct"] / attempts) * 100, 2),
+                average_score=round(item["score"] / attempts, 2),
+                max_score=item["max_score"],
+                most_chosen_wrong_answer=most_wrong,
+            )
+        )
+    output.sort(key=lambda item: (-item.attempts, item.section_title.lower(), item.question_text.lower()))
+    return output
+
+
+CSV_IMPORT_COLUMNS = [
+    "section_title",
+    "question_type",
+    "points",
+    "question_text",
+    "options",
+    "correct_indices",
+    "accepted_answers",
+]
+
+
+@app.get("/admin/questions/import-template")
+def admin_question_import_template(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+):
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=CSV_IMPORT_COLUMNS)
+    writer.writeheader()
+    writer.writerow(
+        {
+            "section_title": "Route Readiness",
+            "question_type": "one_answer",
+            "points": "1",
+            "question_text": "What should be confirmed before departure?",
+            "options": "Stops|timing|vehicle assignment|all of the above",
+            "correct_indices": "3",
+            "accepted_answers": "",
+        }
+    )
+    writer.writerow(
+        {
+            "section_title": "Route Readiness",
+            "question_type": "open_question",
+            "points": "2",
+            "question_text": "Name one route detail that should be checked.",
+            "options": "",
+            "correct_indices": "",
+            "accepted_answers": "stops|delivery windows|route constraints",
+        }
+    )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="question_import_template.csv"'},
+    )
+
+
+@app.get("/admin/questions/export")
+def admin_export_questions(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+    test_config_id: int,
+):
+    questions = db.scalars(
+        select(Question).where(Question.test_config_id == test_config_id).order_by(Question.section_id.asc(), Question.id.asc())
+    ).all()
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=CSV_IMPORT_COLUMNS)
+    writer.writeheader()
+    for question in questions:
+        options, correct_indices, accepted_answers = parse_question_details(question.options_json, question.correct_index)
+        writer.writerow(
+            {
+                "section_title": question.section.title if question.section else "Main Section",
+                "question_type": question.question_type,
+                "points": str(max(int(question.points or 1), 1)),
+                "question_text": question.question_text,
+                "options": "|".join(options),
+                "correct_indices": ",".join(str(item) for item in correct_indices),
+                "accepted_answers": "|".join(accepted_answers),
+            }
+        )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="test_{test_config_id}_questions.csv"'},
+    )
+
+
+@app.post("/admin/questions/import")
+async def admin_import_questions(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+    test_config_id: int,
+    file: UploadFile = File(...),
+    dry_run: bool = Query(default=False),
+):
+    config = db.get(TestConfig, test_config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Test config not found.")
+    raw = await file.read()
+    try:
+        text_value = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded.") from error
+    reader = csv.DictReader(io.StringIO(text_value))
+    missing = [column for column in CSV_IMPORT_COLUMNS if column not in (reader.fieldnames or [])]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing columns: {', '.join(missing)}")
+    errors = []
+    created = 0
+    section_cache = {section.title.strip().lower(): section for section in config.sections}
+    for row_number, row in enumerate(reader, start=2):
+        try:
+            section_title = (row.get("section_title") or "Main Section").strip() or "Main Section"
+            section = section_cache.get(section_title.lower())
+            if section is None:
+                section = TestSection(
+                    test_config_id=config.id,
+                    title=section_title,
+                    position=(db.scalar(select(func.max(TestSection.position)).where(TestSection.test_config_id == config.id)) or 0) + 1,
+                    questions_per_attempt=0,
+                    shuffle_questions=True,
+                )
+                if not dry_run:
+                    db.add(section)
+                    db.flush()
+                section_cache[section_title.lower()] = section
+            question_type = parse_question_type(row.get("question_type"))
+            options = [item.strip() for item in (row.get("options") or "").split("|") if item.strip()]
+            correct_indices = [
+                int(item.strip())
+                for item in (row.get("correct_indices") or "").split(",")
+                if item.strip()
+            ]
+            accepted_answers = [item.strip() for item in (row.get("accepted_answers") or "").split("|") if item.strip()]
+            points = max(int(row.get("points") or 1), 1)
+            question_text = (row.get("question_text") or "").strip()
+            if not question_text:
+                raise ValueError("Question text is required.")
+            options, correct_indices, accepted_answers = validate_question_definition(
+                question_type,
+                options,
+                correct_indices,
+                accepted_answers,
+            )
+            if not dry_run:
+                question = Question(
+                    test_config_id=config.id,
+                    section_id=section.id,
+                    question_text=question_text,
+                    options_json=build_question_payload(options, correct_indices, accepted_answers),
+                    correct_index=correct_indices[0] if correct_indices else 0,
+                    question_type=question_type.value,
+                    points=points,
+                )
+                db.add(question)
+                db.flush()
+                create_question_version(db, question)
+            created += 1
+        except Exception as error:
+            errors.append({"row": row_number, "error": str(error)})
+    if errors:
+        db.rollback()
+        return {"imported": 0, "dry_run": dry_run, "errors": errors}
+    if not dry_run:
+        config.updated_at = dt.datetime.utcnow()
+        db.commit()
+    return {"imported": created, "dry_run": dry_run, "errors": []}
+
+
+def serialize_group(db: Session, group: Group) -> GroupOut:
+    user_ids = db.scalars(select(GroupMembership.user_id).where(GroupMembership.group_id == group.id)).all()
+    ids = [int(item) for item in user_ids]
+    return GroupOut(
+        id=group.id,
+        name=group.name,
+        description=group.description or "",
+        user_ids=ids,
+        member_count=len(ids),
+    )
+
+
+@app.get("/admin/groups", response_model=list[GroupOut])
+def admin_list_groups(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    groups = db.scalars(select(Group).order_by(Group.name.asc())).all()
+    return [serialize_group(db, group) for group in groups]
+
+
+@app.post("/admin/groups", response_model=GroupOut)
+def admin_save_group(
+    payload: GroupIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    name = payload.name.strip()
+    existing = db.scalar(select(Group).where(func.lower(Group.name) == name.lower()))
+    group = existing or Group(name=name, description=payload.description.strip())
+    group.description = payload.description.strip()
+    db.add(group)
+    db.flush()
+    db.execute(delete(GroupMembership).where(GroupMembership.group_id == group.id))
+    for user_id in sorted({int(item) for item in payload.user_ids}):
+        if db.get(User, user_id) is not None:
+            db.add(GroupMembership(group_id=group.id, user_id=user_id))
+    db.commit()
+    db.refresh(group)
+    return serialize_group(db, group)
+
+
+@app.post("/admin/assets/upload-url", response_model=AssetUploadUrlOut)
+def admin_asset_upload_url(
+    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+    filename: str | None = Query(default=None, max_length=180),
+    content_type: str | None = Query(default=None, max_length=160),
+    size_bytes: int | None = Query(default=None, ge=1, le=LEARNING_ASSET_MAX_BYTES),
+):
+    if minio_env_configured() and filename and content_type and size_bytes:
+        asset, upload_url = create_minio_presigned_asset(
+            db,
+            filename=filename,
+            content_type=content_type,
+            size_bytes=size_bytes,
+            owner_user_id=current_user.id,
+        )
+        db.commit()
+        db.refresh(asset)
+        return AssetUploadUrlOut(
+            upload_url=upload_url,
+            method="PUT",
+            form_field="",
+            storage_backend="minio",
+            bucket=LEARNING_ASSET_BUCKET,
+            asset=serialize_asset(asset),
+            object_key=asset.object_key,
+            headers={"Content-Type": asset.content_type},
+        )
+    return AssetUploadUrlOut(
+        upload_url="/admin/assets/upload",
+        storage_backend="minio" if minio_env_configured() else "local",
+        bucket=LEARNING_ASSET_BUCKET,
+    )
+
+
+@app.post("/admin/assets/upload", response_model=AssetOut)
+async def admin_upload_asset(
+    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+    file: UploadFile = File(...),
+):
+    content = await file.read()
+    asset = save_learning_asset(
+        db,
+        content=content,
+        filename=file.filename or "learning-asset",
+        content_type=file.content_type or "application/octet-stream",
+        owner_user_id=current_user.id,
+    )
+    db.commit()
+    db.refresh(asset)
+    return serialize_asset(asset)
+
+
+@app.get("/admin/courses", response_model=list[CourseOut])
+def admin_list_courses(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    courses = db.scalars(select(Course).order_by(Course.updated_at.desc(), Course.id.desc())).all()
+    return [serialize_course(db, course, include_structure=True) for course in courses]
+
+
+@app.post("/admin/courses", response_model=CourseOut)
+def admin_create_course(
+    payload: CourseCreateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    title = payload.title.strip()
+    course = Course(
+        title=title,
+        slug=unique_course_slug(db, title),
+        summary=payload.summary.strip(),
+        visibility=payload.visibility.value,
+        cover_url=validate_https_or_relative_url(payload.cover_url),
+        xp_reward=payload.xp_reward,
+        completion_badge_enabled=payload.completion_badge_enabled,
+        strict_media=payload.strict_media,
+        max_media_violations=payload.max_media_violations,
+    )
+    db.add(course)
+    db.flush()
+    chapter = CourseChapter(course_id=course.id, title="Introduction", position=1)
+    db.add(chapter)
+    db.flush()
+    db.add(CourseSection(chapter_id=chapter.id, title="Start Here", position=1))
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.get("/admin/courses/{course_id}", response_model=CourseOut)
+def admin_get_course(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.patch("/admin/courses/{course_id}", response_model=CourseOut)
+def admin_update_course(
+    course_id: int,
+    payload: CourseUpdateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if payload.title is not None:
+        course.title = payload.title.strip()
+        course.slug = unique_course_slug(db, course.title, existing_id=course.id)
+    if payload.summary is not None:
+        course.summary = payload.summary.strip()
+    if payload.visibility is not None:
+        course.visibility = payload.visibility.value
+    if payload.status is not None:
+        course.status = payload.status.value
+        if payload.status == CourseStatus.PUBLISHED and course.published_at is None:
+            course.published_at = dt.datetime.utcnow()
+    if "cover_url" in payload.model_fields_set:
+        course.cover_url = validate_https_or_relative_url(payload.cover_url)
+    if payload.xp_reward is not None:
+        course.xp_reward = payload.xp_reward
+    if payload.completion_badge_enabled is not None:
+        course.completion_badge_enabled = payload.completion_badge_enabled
+    if payload.strict_media is not None:
+        course.strict_media = payload.strict_media
+    if payload.max_media_violations is not None:
+        course.max_media_violations = payload.max_media_violations
+    course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.post("/admin/courses/{course_id}/publish", response_model=CourseOut)
+def admin_publish_course(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    if not course_ordered_blocks(course):
+        raise HTTPException(status_code=400, detail="Cannot publish a course without content blocks.")
+    course.status = CourseStatus.PUBLISHED.value
+    course.published_at = dt.datetime.utcnow()
+    course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.delete("/admin/courses/{course_id}")
+def admin_delete_course(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    progress_count = db.scalar(select(func.count(CourseProgress.id)).where(CourseProgress.course_id == course_id)) or 0
+    if int(progress_count) > 0:
+        raise HTTPException(status_code=409, detail="Archive courses that already have learner progress.")
+    db.delete(course)
+    db.commit()
+    return {"deleted": True}
+
+
+@app.post("/admin/courses/{course_id}/chapters", response_model=CourseOut)
+def admin_create_course_chapter(
+    course_id: int,
+    payload: CourseChapterIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    next_position = (db.scalar(select(func.max(CourseChapter.position)).where(CourseChapter.course_id == course_id)) or 0) + 1
+    chapter = CourseChapter(course_id=course_id, title=payload.title.strip(), position=payload.position or next_position)
+    db.add(chapter)
+    db.flush()
+    db.add(CourseSection(chapter_id=chapter.id, title="New Section", position=1))
+    course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.patch("/admin/course-chapters/{chapter_id}", response_model=CourseOut)
+def admin_update_course_chapter(
+    chapter_id: int,
+    payload: CourseChapterIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    chapter = db.get(CourseChapter, chapter_id)
+    if chapter is None:
+        raise HTTPException(status_code=404, detail="Chapter not found.")
+    chapter.title = payload.title.strip()
+    if payload.position is not None:
+        chapter.position = payload.position
+    chapter.course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(chapter.course)
+    return serialize_course(db, chapter.course, include_structure=True)
+
+
+@app.post("/admin/course-chapters/{chapter_id}/sections", response_model=CourseOut)
+def admin_create_course_section(
+    chapter_id: int,
+    payload: CourseSectionIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    chapter = db.get(CourseChapter, chapter_id)
+    if chapter is None:
+        raise HTTPException(status_code=404, detail="Chapter not found.")
+    next_position = (db.scalar(select(func.max(CourseSection.position)).where(CourseSection.chapter_id == chapter_id)) or 0) + 1
+    section = CourseSection(chapter_id=chapter_id, title=payload.title.strip(), position=payload.position or next_position)
+    db.add(section)
+    chapter.course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(chapter.course)
+    return serialize_course(db, chapter.course, include_structure=True)
+
+
+@app.patch("/admin/course-sections/{section_id}", response_model=CourseOut)
+def admin_update_course_section(
+    section_id: int,
+    payload: CourseSectionIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    section = db.get(CourseSection, section_id)
+    if section is None:
+        raise HTTPException(status_code=404, detail="Section not found.")
+    section.title = payload.title.strip()
+    if payload.position is not None:
+        section.position = payload.position
+    section.chapter.course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(section.chapter.course)
+    return serialize_course(db, section.chapter.course, include_structure=True)
+
+
+def normalize_course_block_payload(db: Session, payload: CourseBlockIn) -> dict:
+    content = dict(payload.content or {})
+    if payload.block_type == CourseBlockType.RICH_TEXT:
+        content["html"] = sanitize_rich_text_html(content.get("html", ""))
+    external_url = validate_https_or_relative_url(payload.external_url) if payload.external_url else None
+    if payload.asset_id is not None and db.get(Asset, payload.asset_id) is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    if payload.test_config_id is not None:
+        config = db.get(TestConfig, payload.test_config_id)
+        if config is None or config.published_version_id is None:
+            raise HTTPException(status_code=400, detail="Course assessment blocks require a published assessment.")
+    if payload.block_type == CourseBlockType.ASSESSMENT and not payload.test_config_id:
+        raise HTTPException(status_code=400, detail="Assessment blocks need a published assessment.")
+    if payload.block_type in {CourseBlockType.IMAGE, CourseBlockType.VIDEO, CourseBlockType.FILE} and not payload.asset_id and not external_url:
+        raise HTTPException(status_code=400, detail="Media/resource blocks need an uploaded asset or external URL.")
+    if payload.block_type == CourseBlockType.LINK and not external_url:
+        raise HTTPException(status_code=400, detail="Link blocks need a URL.")
+    return {"content": content, "external_url": external_url}
+
+
+@app.post("/admin/course-sections/{section_id}/blocks", response_model=CourseOut)
+def admin_create_course_block(
+    section_id: int,
+    payload: CourseBlockIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    section = db.get(CourseSection, section_id)
+    if section is None:
+        raise HTTPException(status_code=404, detail="Section not found.")
+    normalized = normalize_course_block_payload(db, payload)
+    next_position = (db.scalar(select(func.max(CourseBlock.position)).where(CourseBlock.section_id == section_id)) or 0) + 1
+    block = CourseBlock(
+        section_id=section_id,
+        title=payload.title.strip(),
+        block_type=payload.block_type.value,
+        position=payload.position or next_position,
+        required=payload.required,
+        content_json=json.dumps(normalized["content"]),
+        asset_id=payload.asset_id,
+        external_url=normalized["external_url"],
+        test_config_id=payload.test_config_id,
+        gate_type=payload.gate_type.value if payload.block_type == CourseBlockType.ASSESSMENT else CourseGateType.NONE.value,
+        completion_threshold_percent=payload.completion_threshold_percent,
+        max_media_violations=payload.max_media_violations,
+        xp_reward=payload.xp_reward,
+    )
+    db.add(block)
+    section.chapter.course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(section.chapter.course)
+    return serialize_course(db, section.chapter.course, include_structure=True)
+
+
+@app.patch("/admin/course-blocks/{block_id}", response_model=CourseOut)
+def admin_update_course_block(
+    block_id: int,
+    payload: CourseBlockIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    block = db.get(CourseBlock, block_id)
+    if block is None:
+        raise HTTPException(status_code=404, detail="Block not found.")
+    target_section = db.get(CourseSection, payload.section_id) if payload.section_id else block.section
+    if target_section is None:
+        raise HTTPException(status_code=404, detail="Section not found.")
+    normalized = normalize_course_block_payload(db, payload)
+    block.section_id = target_section.id
+    block.title = payload.title.strip()
+    block.block_type = payload.block_type.value
+    if payload.position is not None:
+        block.position = payload.position
+    block.required = payload.required
+    block.content_json = json.dumps(normalized["content"])
+    block.asset_id = payload.asset_id
+    block.external_url = normalized["external_url"]
+    block.test_config_id = payload.test_config_id
+    block.gate_type = payload.gate_type.value if payload.block_type == CourseBlockType.ASSESSMENT else CourseGateType.NONE.value
+    block.completion_threshold_percent = payload.completion_threshold_percent
+    block.max_media_violations = payload.max_media_violations
+    block.xp_reward = payload.xp_reward
+    block.updated_at = dt.datetime.utcnow()
+    target_section.chapter.course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(target_section.chapter.course)
+    return serialize_course(db, target_section.chapter.course, include_structure=True)
+
+
+@app.delete("/admin/course-blocks/{block_id}")
+def admin_delete_course_block(
+    block_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    block = db.get(CourseBlock, block_id)
+    if block is None:
+        raise HTTPException(status_code=404, detail="Block not found.")
+    course = block.section.chapter.course
+    db.delete(block)
+    course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    return {"deleted": True}
+
+
+@app.get("/admin/learning-assignments", response_model=list[LearningAssignmentOut])
+def admin_list_learning_assignments(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    assignments = db.scalars(select(LearningAssignment).order_by(LearningAssignment.id.desc())).all()
+    return [serialize_learning_assignment(db, assignment) for assignment in assignments]
+
+
+def validate_learning_assignment_target(db: Session, payload: LearningAssignmentCreateIn) -> None:
+    if payload.target_type == LearningAssignmentTargetType.COURSE:
+        course = db.get(Course, payload.course_id or 0)
+        if course is None or course.status != CourseStatus.PUBLISHED.value:
+            raise HTTPException(status_code=400, detail="Course assignments require a published course.")
+    else:
+        config = db.get(TestConfig, payload.test_config_id or 0)
+        if config is None or config.published_version_id is None:
+            raise HTTPException(status_code=400, detail="Assessment assignments require a published assessment.")
+    if not payload.user_ids and not payload.group_ids:
+        raise HTTPException(status_code=400, detail="Add at least one user or group recipient.")
+
+
+def replace_learning_assignment_recipients(db: Session, assignment: LearningAssignment, payload: LearningAssignmentCreateIn) -> None:
+    db.execute(delete(LearningAssignmentRecipient).where(LearningAssignmentRecipient.assignment_id == assignment.id))
+    for user_id in sorted({int(item) for item in payload.user_ids}):
+        if db.get(User, user_id) is not None:
+            db.add(LearningAssignmentRecipient(assignment_id=assignment.id, recipient_type=AssignmentRecipientType.USER.value, recipient_id=user_id))
+    for group_id in sorted({int(item) for item in payload.group_ids}):
+        if db.get(Group, group_id) is not None:
+            db.add(LearningAssignmentRecipient(assignment_id=assignment.id, recipient_type=AssignmentRecipientType.GROUP.value, recipient_id=group_id))
+
+
+@app.post("/admin/learning-assignments", response_model=LearningAssignmentOut)
+def admin_create_learning_assignment(
+    payload: LearningAssignmentCreateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    validate_learning_assignment_target(db, payload)
+    assignment = LearningAssignment(
+        target_type=payload.target_type.value,
+        course_id=payload.course_id if payload.target_type == LearningAssignmentTargetType.COURSE else None,
+        test_config_id=payload.test_config_id if payload.target_type == LearningAssignmentTargetType.ASSESSMENT else None,
+        title=payload.title.strip(),
+        deadline_at=payload.deadline_at,
+        required=payload.required,
+        pass_required=payload.pass_required,
+        consume_credits=payload.consume_credits,
+        is_active=payload.is_active,
+    )
+    db.add(assignment)
+    db.flush()
+    replace_learning_assignment_recipients(db, assignment, payload)
+    db.commit()
+    db.refresh(assignment)
+    return serialize_learning_assignment(db, assignment)
+
+
+@app.patch("/admin/learning-assignments/{assignment_id}", response_model=LearningAssignmentOut)
+def admin_update_learning_assignment(
+    assignment_id: int,
+    payload: LearningAssignmentCreateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    assignment = db.get(LearningAssignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Learning assignment not found.")
+    validate_learning_assignment_target(db, payload)
+    assignment.target_type = payload.target_type.value
+    assignment.course_id = payload.course_id if payload.target_type == LearningAssignmentTargetType.COURSE else None
+    assignment.test_config_id = payload.test_config_id if payload.target_type == LearningAssignmentTargetType.ASSESSMENT else None
+    assignment.title = payload.title.strip()
+    assignment.deadline_at = payload.deadline_at
+    assignment.required = payload.required
+    assignment.pass_required = payload.pass_required
+    assignment.consume_credits = payload.consume_credits
+    assignment.is_active = payload.is_active
+    replace_learning_assignment_recipients(db, assignment, payload)
+    db.commit()
+    db.refresh(assignment)
+    return serialize_learning_assignment(db, assignment)
+
+
+@app.delete("/admin/learning-assignments/{assignment_id}")
+def admin_delete_learning_assignment(
+    assignment_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    assignment = db.get(LearningAssignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Learning assignment not found.")
+    db.delete(assignment)
+    db.commit()
+    return {"deleted": True}
+
+
+def serialize_assignment(assignment: Assignment) -> AssignmentOut:
+    user_ids = [
+        int(recipient.recipient_id)
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.USER.value
+    ]
+    group_ids = [
+        int(recipient.recipient_id)
+        for recipient in assignment.recipients
+        if recipient.recipient_type == AssignmentRecipientType.GROUP.value
+    ]
+    return AssignmentOut(
+        id=assignment.id,
+        test_config_id=assignment.test_config_id,
+        test_version_id=assignment.test_version_id,
+        title=assignment.title,
+        deadline_at=assignment.deadline_at,
+        attempts_allowed=max(int(assignment.attempts_allowed or 1), 1),
+        required=bool(assignment.required),
+        pass_required=bool(assignment.pass_required),
+        consume_credits=bool(assignment.consume_credits),
+        is_active=bool(assignment.is_active),
+        user_ids=sorted(user_ids),
+        group_ids=sorted(group_ids),
+    )
+
+
+@app.get("/admin/assignments", response_model=list[AssignmentOut])
+def admin_list_assignments(
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    assignments = db.scalars(select(Assignment).order_by(Assignment.id.desc())).all()
+    return [serialize_assignment(item) for item in assignments]
+
+
+@app.post("/admin/assignments", response_model=AssignmentOut)
+def admin_create_assignment(
+    payload: AssignmentCreateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    config = db.get(TestConfig, payload.test_config_id)
+    if config is None or config.published_version_id is None:
+        raise HTTPException(status_code=400, detail="Assignments require a published test.")
+    if not payload.user_ids and not payload.group_ids:
+        raise HTTPException(status_code=400, detail="Add at least one user or group recipient.")
+    assignment = Assignment(
+        test_config_id=config.id,
+        test_version_id=config.published_version_id,
+        title=payload.title.strip(),
+        deadline_at=payload.deadline_at,
+        attempts_allowed=payload.attempts_allowed,
+        required=payload.required,
+        pass_required=payload.pass_required,
+        consume_credits=payload.consume_credits,
+        is_active=payload.is_active,
+    )
+    db.add(assignment)
+    db.flush()
+    for user_id in sorted({int(item) for item in payload.user_ids}):
+        if db.get(User, user_id) is not None:
+            db.add(
+                AssignmentRecipient(
+                    assignment_id=assignment.id,
+                    recipient_type=AssignmentRecipientType.USER.value,
+                    recipient_id=user_id,
+                )
+            )
+    for group_id in sorted({int(item) for item in payload.group_ids}):
+        if db.get(Group, group_id) is not None:
+            db.add(
+                AssignmentRecipient(
+                    assignment_id=assignment.id,
+                    recipient_type=AssignmentRecipientType.GROUP.value,
+                    recipient_id=group_id,
+                )
+            )
+    db.commit()
+    db.refresh(assignment)
+    return serialize_assignment(assignment)
+
+
+@app.patch("/admin/assignments/{assignment_id}", response_model=AssignmentOut)
+def admin_update_assignment(
+    assignment_id: int,
+    payload: AssignmentCreateIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    assignment = db.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Assignment not found.")
+    config = db.get(TestConfig, payload.test_config_id)
+    if config is None or config.published_version_id is None:
+        raise HTTPException(status_code=400, detail="Assignments require a published test.")
+    assignment.test_config_id = config.id
+    assignment.test_version_id = config.published_version_id
+    assignment.title = payload.title.strip()
+    assignment.deadline_at = payload.deadline_at
+    assignment.attempts_allowed = payload.attempts_allowed
+    assignment.required = payload.required
+    assignment.pass_required = payload.pass_required
+    assignment.consume_credits = payload.consume_credits
+    assignment.is_active = payload.is_active
+    db.execute(delete(AssignmentRecipient).where(AssignmentRecipient.assignment_id == assignment.id))
+    for user_id in sorted({int(item) for item in payload.user_ids}):
+        if db.get(User, user_id) is not None:
+            db.add(AssignmentRecipient(assignment_id=assignment.id, recipient_type=AssignmentRecipientType.USER.value, recipient_id=user_id))
+    for group_id in sorted({int(item) for item in payload.group_ids}):
+        if db.get(Group, group_id) is not None:
+            db.add(AssignmentRecipient(assignment_id=assignment.id, recipient_type=AssignmentRecipientType.GROUP.value, recipient_id=group_id))
+    db.commit()
+    db.refresh(assignment)
+    return serialize_assignment(assignment)
+
+
+@app.delete("/admin/assignments/{assignment_id}")
+def admin_delete_assignment(
+    assignment_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    assignment = db.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Assignment not found.")
+    db.delete(assignment)
+    db.commit()
+    return {"deleted": True}
+
+
+@app.get("/assignments/mine", response_model=list[AssignmentUserOut])
+def user_assignments(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    return current_user_assignments(db, current_user)
+
+
+@app.get("/learning/leaderboard", response_model=list[LearningLeaderboardOut])
+def user_learning_leaderboard(
+    _: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: int = Query(default=25, ge=1, le=100),
+):
+    return learning_leaderboard(db, limit)
+
+
+@app.get("/learning-assignments/mine", response_model=list[LearningAssignmentOut])
+def user_learning_assignments(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    return current_user_learning_assignments(db, current_user)
+
+
+@app.get("/courses/catalog", response_model=list[CourseOut])
+def user_course_catalog(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    courses = db.scalars(
+        select(Course)
+        .where(Course.status == CourseStatus.PUBLISHED.value, Course.visibility == CourseVisibility.PUBLIC.value)
+        .order_by(Course.title.asc())
+    ).all()
+    assigned = []
+    assigned_ids = {course.id for course in courses}
+    for assignment in db.scalars(select(LearningAssignment).where(LearningAssignment.target_type == LearningAssignmentTargetType.COURSE.value, LearningAssignment.is_active.is_(True))).all():
+        if current_user.id not in user_ids_for_learning_assignment(db, assignment) or not assignment.course_id:
+            continue
+        course = db.get(Course, assignment.course_id)
+        if course is not None and course.id not in assigned_ids and course.status == CourseStatus.PUBLISHED.value:
+            assigned.append(course)
+            assigned_ids.add(course.id)
+    return [serialize_course(db, course, user=current_user, include_structure=False) for course in [*courses, *assigned]]
+
+
+@app.get("/courses/{course_id}", response_model=CourseOut)
+def user_get_course(
+    course_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None or not user_can_access_course(db, course, current_user):
+        raise HTTPException(status_code=404, detail="Course not found.")
+    get_course_progress(db, course, current_user, create=True)
+    db.commit()
+    return serialize_course(db, course, user=current_user, include_structure=True)
+
+
+@app.post("/courses/{course_id}/start", response_model=CourseOut)
+def user_start_course(
+    course_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None or not user_can_access_course(db, course, current_user):
+        raise HTTPException(status_code=404, detail="Course not found.")
+    get_course_progress(db, course, current_user, create=True)
+    db.commit()
+    return serialize_course(db, course, user=current_user, include_structure=True)
+
+
+@app.post("/courses/{course_id}/blocks/{block_id}/progress", response_model=CourseOut)
+def user_update_course_block_progress(
+    course_id: int,
+    block_id: int,
+    payload: CourseBlockProgressIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    block = db.get(CourseBlock, block_id)
+    if course is None or block is None or block.section.chapter.course_id != course.id or not user_can_access_course(db, course, current_user):
+        raise HTTPException(status_code=404, detail="Course block not found.")
+    if course_block_is_locked(db, course, block, current_user):
+        raise HTTPException(status_code=403, detail="This block is locked.")
+    progress = get_block_progress(db, course, block, current_user, create=True)
+    if payload.violation_reason:
+        progress.violations = int(progress.violations or 0) + 1
+        award_learning_xp(
+            db,
+            current_user,
+            event_type="media_violation",
+            xp=0,
+            unique_key=f"block:{block.id}:violation:{current_user.id}:{uuid.uuid4().hex}",
+            course_id=course.id,
+            block_id=block.id,
+            metadata={"reason": payload.violation_reason},
+        )
+    progress.media_position_seconds = max(int(payload.media_position_seconds or 0), int(progress.media_position_seconds or 0))
+    progress.media_duration_seconds = max(int(payload.media_duration_seconds or 0), int(progress.media_duration_seconds or 0))
+    progress.progress_percent = max(float(progress.progress_percent or 0.0), float(payload.progress_percent or 0.0))
+    threshold = max(min(int(block.completion_threshold_percent or 95), 100), 1)
+    max_violations = max(int(block.max_media_violations if block.max_media_violations is not None else course.max_media_violations), 0)
+    media_block = block.block_type in {CourseBlockType.VIDEO.value, CourseBlockType.IMAGE.value, CourseBlockType.FILE.value}
+    complete_requested = bool(payload.completed)
+    if media_block:
+        complete_requested = complete_requested and progress.progress_percent >= threshold and int(progress.violations or 0) <= max_violations
+    if int(progress.violations or 0) > max_violations:
+        progress.status = LearningProgressStatus.FAILED.value
+    elif complete_requested:
+        progress.status = LearningProgressStatus.COMPLETED.value
+        progress.progress_percent = max(progress.progress_percent, 100.0 if not media_block else threshold)
+        progress.completed_at = progress.completed_at or dt.datetime.utcnow()
+        award_learning_xp(
+            db,
+            current_user,
+            event_type="block_completed",
+            xp=max(int(block.xp_reward or 0), 0),
+            unique_key=f"block:{block.id}:complete:user:{current_user.id}",
+            course_id=course.id,
+            block_id=block.id,
+        )
+    else:
+        progress.status = LearningProgressStatus.IN_PROGRESS.value
+    progress.updated_at = dt.datetime.utcnow()
+    refresh_course_completion(db, course, current_user)
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, user=current_user, include_structure=True)
+
+
+@app.post("/courses/{course_id}/assessment-blocks/{block_id}/start", response_model=TestStartOut)
+def user_start_course_assessment(
+    course_id: int,
+    block_id: int,
+    current_user: Annotated[User, Depends(require_roles(UserRole.USER, UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    block = db.get(CourseBlock, block_id)
+    if block is None or block.section.chapter.course_id != course_id or not block.test_config_id:
+        raise HTTPException(status_code=404, detail="Course assessment block not found.")
+    return user_start_test(
+        block.test_config_id,
+        current_user=current_user,
+        db=db,
+        assignment_id=None,
+        course_block_id=block_id,
+    )
+
+
+@app.get("/assessments/catalog", response_model=list[TestConfigOut])
 @app.get("/tests/catalog", response_model=list[TestConfigOut])
 def user_list_test_catalog(
     _: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     configs = db.scalars(
-        select(TestConfig).where(TestConfig.is_active.is_(True)).order_by(TestConfig.topic_name, TestConfig.level_name)
+        select(TestConfig)
+        .where(
+            TestConfig.is_active.is_(True),
+            TestConfig.status == TestConfigStatus.ACTIVE.value,
+            TestConfig.published_version_id.is_not(None),
+            TestConfig.assessment_visibility == AssessmentVisibility.PUBLIC.value,
+        )
+        .order_by(TestConfig.topic_name, TestConfig.level_name)
     ).all()
     return [serialize_test_config(config) for config in configs]
 
 
+@app.post("/assessments/start/{test_config_id}", response_model=TestStartOut)
 @app.post("/tests/start/{test_config_id}", response_model=TestStartOut)
 def user_start_test(
     test_config_id: int,
     current_user: Annotated[User, Depends(require_roles(UserRole.USER, UserRole.ADMIN, UserRole.SUPER_ADMIN))],
     db: Annotated[Session, Depends(get_db)],
+    assignment_id: int | None = Query(default=None),
+    course_block_id: int | None = Query(default=None),
 ):
     config = db.get(TestConfig, test_config_id)
-    if config is None or not config.is_active:
+    if (
+        config is None
+        or not config.is_active
+        or config.status != TestConfigStatus.ACTIVE.value
+        or config.published_version_id is None
+    ):
         raise HTTPException(status_code=404, detail="Test config not found or inactive.")
-    if current_user.credits < 1:
+    version = active_test_version(config)
+    if version is None:
+        version = ensure_published_version_for_legacy_config(db, config)
+    if version is None or not version.version_questions:
+        raise HTTPException(status_code=400, detail="This test has no published questions yet.")
+
+    assignment = None
+    consumes_credit = True
+    course_context: tuple[Course, CourseBlock] | None = None
+    if course_block_id is not None:
+        block = db.get(CourseBlock, course_block_id)
+        if block is None or block.block_type != CourseBlockType.ASSESSMENT.value or block.test_config_id != config.id:
+            raise HTTPException(status_code=404, detail="Course assessment block not found.")
+        course = block.section.chapter.course
+        if not user_can_access_course(db, course, current_user):
+            raise HTTPException(status_code=403, detail="This course is not available to you.")
+        if course_block_is_locked(db, course, block, current_user):
+            raise HTTPException(status_code=403, detail="This assessment is locked.")
+        get_course_progress(db, course, current_user, create=True)
+        course_context = (course, block)
+        consumes_credit = False
+    if assignment_id is not None:
+        assignment = db.get(Assignment, assignment_id)
+        if assignment is None or assignment.test_config_id != config.id or not assignment.is_active:
+            raise HTTPException(status_code=404, detail="Assignment not found.")
+        if not user_can_access_assignment(db, assignment, current_user):
+            raise HTTPException(status_code=403, detail="This assignment is not assigned to you.")
+        if assignment.deadline_at and assignment.deadline_at < dt.datetime.utcnow():
+            raise HTTPException(status_code=400, detail="Assignment deadline has passed.")
+        finalized_attempts = [
+            item
+            for item in assignment_attempts(db, assignment.id, current_user.id)
+            if item.status != AttemptStatus.IN_PROGRESS.value
+        ]
+        if len(finalized_attempts) >= max(int(assignment.attempts_allowed or 1), 1):
+            raise HTTPException(status_code=400, detail="No assignment attempts remain.")
+        if assignment.pass_required and any(item.passed and not item.disqualified for item in finalized_attempts):
+            raise HTTPException(status_code=400, detail="Assignment is already passed.")
+        consumes_credit = bool(assignment.consume_credits)
+        if assignment.test_version_id:
+            assigned_version = db.get(TestVersion, assignment.test_version_id)
+            if assigned_version is not None:
+                version = assigned_version
+    elif course_context is None and (
+        config.assessment_visibility != AssessmentVisibility.PUBLIC.value
+        and current_user.role not in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}
+    ):
+        raise HTTPException(status_code=403, detail="This assessment is not available in the public catalog.")
+    if consumes_credit and current_user.credits < 1:
         raise HTTPException(status_code=402, detail="Insufficient credits. 1 credit is required per test try.")
-    if len(config.questions) == 0:
-        raise HTTPException(status_code=400, detail="This test has no questions yet.")
 
     randomizer = secrets.SystemRandom()
-    selected_questions = select_questions_for_attempt(config, randomizer)
-    if not selected_questions:
+    selected_rows = select_version_questions_for_attempt(version, randomizer)
+    if not selected_rows:
         raise HTTPException(status_code=400, detail="No questions are available for this test.")
 
-    current_user.credits -= 1
+    if consumes_credit:
+        current_user.credits -= 1
     attempt = Attempt(
         user_id=current_user.id,
         test_config_id=config.id,
+        test_version_id=version.id,
+        assignment_id=assignment.id if assignment else None,
         status=AttemptStatus.IN_PROGRESS.value,
-        total_questions=len(selected_questions),
-        max_score=sum(max(int(question.points or 1), 1) for question in selected_questions),
+        total_questions=len(selected_rows),
+        max_score=sum(max(int(row.question_version.points or 1), 1) for row in selected_rows),
     )
     db.add(attempt)
+    db.flush()
+    if course_context is not None:
+        course, block = course_context
+        block_progress = get_block_progress(db, course, block, current_user, create=True)
+        block_progress.status = LearningProgressStatus.IN_PROGRESS.value
+        block_progress.attempt_id = attempt.id
+        block_progress.updated_at = dt.datetime.utcnow()
 
     questions_out = []
     variant_questions = []
-    for question in selected_questions:
-        options = parse_options(question.options_json, question.correct_index)
+    for row in selected_rows:
+        question_version = row.question_version
+        options = parse_options(question_version.options_json, question_version.correct_index)
         option_index_map = list(range(len(options)))
-        if config.shuffle_options and len(option_index_map) > 1:
+        if version.shuffle_options and len(option_index_map) > 1:
             randomizer.shuffle(option_index_map)
         display_options = [options[index] for index in option_index_map]
-        variant_questions.append({"id": question.id, "option_index_map": option_index_map})
+        variant_questions.append(
+            {
+                "id": row.source_question_id,
+                "question_version_id": question_version.id,
+                "test_version_question_id": row.id,
+                "option_index_map": option_index_map,
+                "section_title": row.section_title,
+                "section_position": row.section_position,
+                "display_order": row.display_order,
+            }
+        )
         questions_out.append(
             QuestionPublicOut(
-                id=question.id,
-                section_id=question.section_id,
-                section_title=question.section.title if question.section else None,
-                question_text=question.question_text,
-                question_type=parse_question_type(question.question_type),
-                points=max(int(question.points or 1), 1),
+                id=row.source_question_id,
+                section_id=row.source_section_id,
+                section_title=row.section_title,
+                question_text=question_version.question_text,
+                question_type=parse_question_type(question_version.question_type),
+                points=max(int(question_version.points or 1), 1),
                 options=display_options,
             )
         )
@@ -1722,14 +5281,17 @@ def user_start_test(
     db.refresh(attempt)
     return TestStartOut(
         attempt_id=attempt.id,
-        duration_seconds=config.duration_seconds,
-        passing_percent=config.passing_percent,
+        duration_seconds=version.duration_seconds,
+        passing_percent=version.passing_percent,
         remaining_credits=current_user.credits,
-        max_cheat_violations=max(int(config.max_cheat_violations or MAX_CHEAT_VIOLATIONS), 1),
+        max_cheat_violations=max(int(version.max_cheat_violations or MAX_CHEAT_VIOLATIONS), 1),
         questions=questions_out,
+        sections=version_sections_out(version, selected_rows),
+        assignment_id=assignment.id if assignment else None,
     )
 
 
+@app.post("/assessments/submit/{attempt_id}", response_model=SubmitAttemptOut)
 @app.post("/tests/submit/{attempt_id}", response_model=SubmitAttemptOut)
 def user_submit_test(
     attempt_id: int,
@@ -1747,76 +5309,159 @@ def user_submit_test(
     if config is None:
         raise HTTPException(status_code=404, detail="Test config not found.")
 
-    config_questions = list(config.questions)
-    if not config_questions:
-        raise HTTPException(status_code=400, detail="No questions configured for this test.")
-    question_by_id = {question.id: question for question in config_questions}
     variant_rows = parse_attempt_variants(attempt.question_variants_json)
-    variant_by_question_id: dict[int, dict] = {}
-    question_ids: list[int] = []
-    for row in variant_rows:
-        try:
-            question_id = int(row.get("id"))
-        except (AttributeError, TypeError, ValueError):
-            continue
-        if question_id in question_by_id:
-            question_ids.append(question_id)
-            variant_by_question_id[question_id] = row
-    questions = [question_by_id[question_id] for question_id in question_ids] if question_ids else config_questions
+    if not variant_rows:
+        raise HTTPException(status_code=400, detail="Attempt question snapshot is missing.")
+
+    db.execute(delete(AttemptAnswer).where(AttemptAnswer.attempt_id == attempt.id))
+    version = db.get(TestVersion, attempt.test_version_id) if attempt.test_version_id else active_test_version(config)
+    qv_ids = [
+        int(row.get("question_version_id"))
+        for row in variant_rows
+        if isinstance(row, dict) and str(row.get("question_version_id", "")).isdigit()
+    ]
+    question_versions = db.scalars(select(QuestionVersion).where(QuestionVersion.id.in_(qv_ids))).all() if qv_ids else []
+    question_version_map = {item.id: item for item in question_versions}
+    tvq_ids = [
+        int(row.get("test_version_question_id"))
+        for row in variant_rows
+        if isinstance(row, dict) and str(row.get("test_version_question_id", "")).isdigit()
+    ]
+    tvq_rows = db.scalars(select(TestVersionQuestion).where(TestVersionQuestion.id.in_(tvq_ids))).all() if tvq_ids else []
+    tvq_map = {item.id: item for item in tvq_rows}
 
     score = 0
     max_score = 0
-    total_questions = len(questions)
+    total_questions = len(variant_rows)
     answer_map = payload.answers
+    time_map = payload.time_spent_seconds or {}
 
-    for question in questions:
-        question_type = parse_question_type(question.question_type)
-        options, correct_indices, accepted_answers = parse_question_details(question.options_json, question.correct_index)
-        points = max(int(question.points or 1), 1)
+    for display_index, row in enumerate(variant_rows, start=1):
+        try:
+            source_question_id = int(row.get("id"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        question_version_id = int(row.get("question_version_id") or 0) if isinstance(row, dict) else 0
+        question_version = question_version_map.get(question_version_id)
+        if question_version is None:
+            question = db.get(Question, source_question_id)
+            if question is None:
+                continue
+            question_version = ensure_question_version(db, question)
+        test_version_question_id = int(row.get("test_version_question_id") or 0) if isinstance(row, dict) else 0
+        tvq = tvq_map.get(test_version_question_id)
+        section_title = str(row.get("section_title") or (tvq.section_title if tvq else "Main Section"))
+        section_position = int(row.get("section_position") or (tvq.section_position if tvq else 1) or 1)
+        display_order = int(row.get("display_order") or display_index)
+        question_type = parse_question_type(question_version.question_type)
+        options, correct_indices, accepted_answers = parse_question_details(
+            question_version.options_json,
+            question_version.correct_index,
+        )
+        points = max(int(question_version.points or 1), 1)
         max_score += points
-        selected_raw = answer_map.get(question.id, "" if question_type == QuestionType.OPEN_QUESTION else -1)
+        selected_raw = answer_map.get(source_question_id, "" if question_type == QuestionType.OPEN_QUESTION else -1)
+        option_map = row.get("option_index_map") if isinstance(row, dict) else None
+        if not isinstance(option_map, list) or len(option_map) != len(options):
+            option_map = list(range(len(options)))
 
         if question_type == QuestionType.OPEN_QUESTION:
             selected_answer = normalize_answer_text(selected_raw) if isinstance(selected_raw, str) else ""
             accepted = {normalize_answer_text(answer) for answer in accepted_answers}
-            if selected_answer and selected_answer in accepted:
+            is_correct = bool(selected_answer and selected_answer in accepted)
+            awarded = points if is_correct else 0
+            if is_correct:
                 score += points
+            selected_payload, _, open_text = selected_answer_payload(question_type, selected_raw, options, option_map)
+            save_attempt_answer_row(
+                db,
+                attempt,
+                question_id=source_question_id,
+                question_version_id=question_version.id,
+                test_version_question_id=test_version_question_id or None,
+                section_id=tvq.source_section_id if tvq else question_version.section_id,
+                section_title=section_title,
+                section_position=section_position,
+                display_order=display_order,
+                question_text=question_version.question_text,
+                question_type=question_type,
+                selected_payload=selected_payload,
+                correct_payload=correct_answer_payload(question_type, options, correct_indices, accepted_answers),
+                open_answer_text=open_text,
+                is_correct=is_correct,
+                awarded_points=awarded,
+                max_points=points,
+                time_spent_seconds=int(time_map.get(str(source_question_id), time_map.get(source_question_id, 0)) or 0),
+            )
             continue
 
-        if isinstance(selected_raw, list):
-            selected_indices = sorted(
-                {
-                    int(item)
-                    for item in selected_raw
-                    if isinstance(item, int) and item >= 0
-                }
-            )
-        elif isinstance(selected_raw, int) and selected_raw >= 0:
-            selected_indices = [selected_raw]
-        else:
-            selected_indices = []
-        option_map = variant_by_question_id.get(question.id, {}).get("option_index_map")
-        if not isinstance(option_map, list) or len(option_map) != len(options):
-            option_map = list(range(len(options)))
-        selected_original_indices = sorted(
-            {
-                int(option_map[index])
-                for index in selected_indices
-                if 0 <= index < len(option_map)
-            }
+        selected_payload, selected_original_indices, _ = selected_answer_payload(
+            question_type,
+            selected_raw,
+            options,
+            option_map,
         )
-        if selected_original_indices == correct_indices:
+        is_correct = selected_original_indices == correct_indices
+        awarded = points if is_correct else 0
+        if is_correct:
             score += points
+        save_attempt_answer_row(
+            db,
+            attempt,
+            question_id=source_question_id,
+            question_version_id=question_version.id,
+            test_version_question_id=test_version_question_id or None,
+            section_id=tvq.source_section_id if tvq else question_version.section_id,
+            section_title=section_title,
+            section_position=section_position,
+            display_order=display_order,
+            question_text=question_version.question_text,
+            question_type=question_type,
+            selected_payload=selected_payload,
+            correct_payload=correct_answer_payload(question_type, options, correct_indices, accepted_answers),
+            open_answer_text=None,
+            is_correct=is_correct,
+            awarded_points=awarded,
+            max_points=points,
+            time_spent_seconds=int(time_map.get(str(source_question_id), time_map.get(source_question_id, 0)) or 0),
+        )
 
     max_score = max(max_score, 1)
     success_percent = (score / max_score) * 100
-    passed = success_percent >= config.passing_percent
+    passing_percent = version.passing_percent if version else config.passing_percent
+    passed = success_percent >= passing_percent
     attempt.score = score
     attempt.total_questions = total_questions
     attempt.max_score = max_score
     attempt.passed = passed
     attempt.status = AttemptStatus.COMPLETED.value if passed else AttemptStatus.FAILED.value
     attempt.ended_at = dt.datetime.utcnow()
+    issue_awards_for_attempt(db, attempt, current_user, config, version, success_percent)
+    linked_block_progress = db.scalars(select(CourseBlockProgress).where(CourseBlockProgress.attempt_id == attempt.id)).all()
+    for block_progress in linked_block_progress:
+        course = db.get(Course, block_progress.course_id)
+        block = db.get(CourseBlock, block_progress.block_id)
+        if course is None or block is None:
+            continue
+        if passed and not attempt.disqualified:
+            block_progress.status = LearningProgressStatus.COMPLETED.value
+            block_progress.progress_percent = 100.0
+            block_progress.completed_at = block_progress.completed_at or dt.datetime.utcnow()
+            award_learning_xp(
+                db,
+                current_user,
+                event_type="assessment_gate_passed",
+                xp=max(int(block.xp_reward or 0), 0),
+                unique_key=f"block:{block.id}:assessment-pass:user:{current_user.id}",
+                course_id=course.id,
+                block_id=block.id,
+                test_config_id=config.id,
+                attempt_id=attempt.id,
+            )
+        else:
+            block_progress.status = LearningProgressStatus.FAILED.value
+        block_progress.updated_at = dt.datetime.utcnow()
+        refresh_course_completion(db, course, current_user)
     db.commit()
 
     if passed:
@@ -1838,7 +5483,24 @@ def user_submit_test(
         success_percent=round(success_percent, 2),
         remaining_credits=current_user.credits,
         disqualified=attempt.disqualified,
+        review_available=True,
     )
+
+
+@app.get("/attempts/{attempt_id}/review", response_model=AttemptReviewOut)
+def attempt_review(
+    attempt_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    attempt = db.get(Attempt, attempt_id)
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Attempt not found.")
+    if attempt.user_id != current_user.id and current_user.role not in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}:
+        raise HTTPException(status_code=403, detail="You do not have permission to view this attempt.")
+    if attempt.status == AttemptStatus.IN_PROGRESS.value:
+        raise HTTPException(status_code=400, detail="Attempt is still in progress.")
+    return build_attempt_review(db, attempt)
 
 
 @app.post("/tests/violation/{attempt_id}", response_model=CheatViolationOut)
@@ -2056,15 +5718,192 @@ def profile_me(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    attempts = db.scalars(select(Attempt).where(Attempt.user_id == current_user.id)).all()
-    tests_done = len(attempts)
-    passed_tests = len([item for item in attempts if item.passed])
-    failed_tests = tests_done - passed_tests
-    success_rate = (passed_tests / tests_done * 100) if tests_done else 0.0
+    tests_done, passed_tests, failed_tests, success_rate = profile_attempt_totals(db, current_user)
+    awards = db.scalars(
+        select(Award).where(Award.user_id == current_user.id).order_by(Award.issued_at.desc(), Award.id.desc())
+    ).all()
     return ProfileStatsOut(
         user=serialize_user(current_user),
         tests_done=tests_done,
         passed_tests=passed_tests,
         failed_tests=failed_tests,
-        success_rate_percent=round(success_rate, 2),
+        success_rate_percent=success_rate,
+        awards=[serialize_award(award) for award in awards],
+    )
+
+
+@app.get("/account/settings", response_model=AccountSettingsOut)
+def account_settings(
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    return AccountSettingsOut(
+        profile_public=bool(current_user.profile_public),
+        profile_picture_url=current_user.profile_picture_url,
+        show_public_awards=bool(current_user.show_public_awards),
+    )
+
+
+@app.patch("/account/settings", response_model=AccountSettingsOut)
+def update_account_settings(
+    payload: AccountSettingsIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    if "profile_public" in payload.model_fields_set:
+        current_user.profile_public = bool(payload.profile_public)
+    if "profile_picture_url" in payload.model_fields_set:
+        profile_picture_url = sanitize_profile_picture_url(payload.profile_picture_url)
+        if profile_picture_url != current_user.profile_picture_url:
+            remove_local_profile_picture(current_user.profile_picture_url)
+        current_user.profile_picture_url = profile_picture_url
+    if "show_public_awards" in payload.model_fields_set:
+        apply_public_award_visibility(db, current_user, bool(payload.show_public_awards))
+    db.commit()
+    db.refresh(current_user)
+    return AccountSettingsOut(
+        profile_public=bool(current_user.profile_public),
+        profile_picture_url=current_user.profile_picture_url,
+        show_public_awards=bool(current_user.show_public_awards),
+    )
+
+
+@app.post("/account/profile-picture", response_model=AccountSettingsOut)
+async def upload_account_profile_picture(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    file: UploadFile = File(...),
+):
+    content = await file.read()
+    extension = validate_profile_picture_upload(content, file.content_type or "")
+    os.makedirs(PROFILE_PICTURE_DIR, exist_ok=True)
+    filename = f"user_{current_user.id}_{secrets.token_hex(8)}.{extension}"
+    directory = os.path.abspath(PROFILE_PICTURE_DIR)
+    path = os.path.abspath(os.path.join(directory, filename))
+    if not path.startswith(f"{directory}{os.sep}"):
+        raise HTTPException(status_code=400, detail="Profile image path is not valid.")
+    with open(path, "wb") as handle:
+        handle.write(content)
+    remove_local_profile_picture(current_user.profile_picture_url)
+    current_user.profile_picture_url = f"{PROFILE_PICTURE_WEB_PREFIX}{filename}"
+    db.commit()
+    db.refresh(current_user)
+    return AccountSettingsOut(
+        profile_public=bool(current_user.profile_public),
+        profile_picture_url=current_user.profile_picture_url,
+        show_public_awards=bool(current_user.show_public_awards),
+    )
+
+
+@app.get("/profiles/{username}", response_model=PublicProfileOut)
+def public_profile(username: str, db: Annotated[Session, Depends(get_db)]):
+    clean_username = username.strip()
+    if not clean_username:
+        raise HTTPException(status_code=404, detail="User not found.")
+    user = db.scalar(select(User).where(func.lower(User.username) == clean_username.lower()))
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if not user.profile_public:
+        return PublicProfileOut(
+            username=user.username,
+            profile_picture_url=user.profile_picture_url,
+            profile_public=False,
+            message="User profile is private.",
+        )
+
+    tests_done, passed_tests, failed_tests, success_rate = profile_attempt_totals(db, user)
+    awards: list[Award] = []
+    if user.show_public_awards:
+        awards = db.scalars(
+            select(Award)
+            .where(Award.user_id == user.id, Award.public_visible.is_(True))
+            .order_by(Award.issued_at.desc(), Award.id.desc())
+        ).all()
+    return PublicProfileOut(
+        username=user.username,
+        profile_picture_url=user.profile_picture_url,
+        profile_public=True,
+        show_public_awards=bool(user.show_public_awards),
+        tests_done=tests_done,
+        passed_tests=passed_tests,
+        failed_tests=failed_tests,
+        success_rate_percent=success_rate,
+        awards=[serialize_award(award) for award in awards],
+    )
+
+
+@app.get("/profile/awards", response_model=list[AwardOut])
+def profile_awards(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    awards = db.scalars(
+        select(Award).where(Award.user_id == current_user.id).order_by(Award.issued_at.desc(), Award.id.desc())
+    ).all()
+    return [serialize_award(award) for award in awards]
+
+
+@app.patch("/profile/award-visibility", response_model=UserOut)
+def profile_award_visibility(
+    payload: dict[str, bool],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    visible = bool(payload.get("show_public_awards", False))
+    apply_public_award_visibility(db, current_user, visible)
+    db.commit()
+    db.refresh(current_user)
+    return serialize_user(current_user)
+
+
+@app.get("/awards/{award_id}/certificate.pdf")
+def award_certificate_pdf(
+    award_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    award = db.get(Award, award_id)
+    if award is None:
+        raise HTTPException(status_code=404, detail="Award not found.")
+    if award.user_id != current_user.id and current_user.role not in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}:
+        raise HTTPException(status_code=403, detail="You do not have permission to download this certificate.")
+    if award.award_type != AwardType.CERTIFICATE.value:
+        raise HTTPException(status_code=400, detail="Only certificate awards can be downloaded as PDF.")
+    user = db.get(User, award.user_id)
+    attempt = db.get(Attempt, award.attempt_id)
+    version = db.get(TestVersion, award.test_version_id) if award.test_version_id else None
+    try:
+        from weasyprint import HTML
+    except Exception as error:
+        raise HTTPException(status_code=503, detail="WeasyPrint is not installed or available.") from error
+    html = f"""
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <style>
+            @page {{ size: letter landscape; margin: 36pt; }}
+            body {{ font-family: Arial, sans-serif; color: #111827; }}
+            .certificate {{ border: 4px solid #0f766e; height: 480pt; padding: 44pt; }}
+            h1 {{ font-size: 34pt; margin: 0 0 26pt; }}
+            h2 {{ font-size: 26pt; margin: 0 0 18pt; color: #0f766e; }}
+            p {{ font-size: 15pt; line-height: 1.5; }}
+            .meta {{ margin-top: 34pt; font-size: 12pt; color: #4b5563; }}
+        </style>
+    </head>
+    <body>
+        <section class="certificate">
+            <h1>Certificate of Completion</h1>
+            <p>This certifies that</p>
+            <h2>{(user.username if user else 'User')}</h2>
+            <p>passed <strong>{award.title.replace('Certificate: ', '')}</strong>.</p>
+            <p>Score: <strong>{attempt.score if attempt else 0}/{question_max_score(attempt) if attempt else 1}</strong></p>
+            <p class="meta">Issued {award.issued_at.strftime('%Y-%m-%d')} | Version {(version.version_number if version else '-')} | Attempt #{award.attempt_id}</p>
+        </section>
+    </body>
+    </html>
+    """
+    pdf_bytes = HTML(string=html).write_pdf()
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="certificate_{award_id}.pdf"'},
     )

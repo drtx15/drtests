@@ -24,6 +24,7 @@ dist/
 *.sqlite3
 *.db-journal
 *.sqlite-journal
+static/uploads/profile-pictures/
 
 # Temporary files and installer caches
 tmp/

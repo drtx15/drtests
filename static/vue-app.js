@@ -33,6 +33,10 @@ createApp({
                 test: null,
                 attempts: [],
             },
+            attemptReview: {
+                loading: false,
+                data: null,
+            },
             testSession: {
                 active: false,
                 loading: false,
@@ -44,6 +48,7 @@ createApp({
                 remaining_seconds: 0,
                 passing_percent: 0,
                 remaining_credits: 0,
+                assignment_id: 0,
                 max_violations: 3,
                 violation_count: 0,
                 last_violation_at: 0,
@@ -51,8 +56,17 @@ createApp({
                 questions: [],
                 current_index: 0,
                 answers: {},
+                time_spent_seconds: {},
+                question_started_at: 0,
                 result: null,
                 timer_id: null,
+            },
+            courseSession: {
+                loading: false,
+                course_id: 0,
+                course: null,
+                active_block_id: 0,
+                media_watch: {},
             },
             dashboard: {
                 profile: {
@@ -62,15 +76,19 @@ createApp({
                 },
                 social_dashboard: {
                     tests: [],
+                    courses: [],
+                    assignments: [],
+                    learning_assignments: [],
                     active_users: [],
                     recent_results: [],
                     following_user_ids: [],
+                    leaderboard: [],
                 },
                 comments_by_test: {},
             },
             profile: {
                 profile: {
-                    user: { username: "", email: "", credits: 0 },
+                    user: { username: "", email: "", credits: 0, profile_public: false, profile_picture_url: "", show_public_awards: false },
                     tests_done: 0,
                     passed_tests: 0,
                     failed_tests: 0,
@@ -78,12 +96,38 @@ createApp({
                 },
                 my_results: [],
             },
+            settings: {
+                loading: false,
+                saving: false,
+                form: {
+                    profile_public: false,
+                    profile_picture_url: "",
+                    profile_picture_file_name: "",
+                    show_public_awards: false,
+                },
+                profile_picture_uploading: false,
+            },
+            publicProfile: {
+                loading: false,
+                username: "",
+                data: null,
+            },
             admin: {
                 users: [],
                 test_configs: [],
+                courses: [],
                 sections: [],
                 questions: [],
+                assignments: [],
+                learning_assignments: [],
+                groups: [],
+                analytics: [],
                 activeTab: "tests",
+                assignmentModalOpen: false,
+                groupModalOpen: false,
+                assignmentUserSearch: "",
+                assignmentGroupSearch: "",
+                groupUserSearch: "",
                 testSearchQuery: "",
                 testFilters: {
                     status: "",
@@ -95,9 +139,11 @@ createApp({
                 },
                 userSearchQuery: "",
                 selectedTestConfigId: 0,
+                selectedCourseId: 0,
                 selectedUserId: 0,
                 selectedUserAttemptId: 0,
                 selectedQuestionIds: [],
+                collapsedSectionIds: [],
                 selectedUserStats: null,
                 userModalOpen: false,
                 createUser: {
@@ -129,6 +175,88 @@ createApp({
                     shuffle_options: true,
                     max_cheat_violations: 3,
                     is_active: true,
+                    status: "draft",
+                    review_show_section_breakdown: true,
+                    review_show_wrong_answers: true,
+                    review_show_correct_answers: true,
+                    review_show_open_answers: true,
+                    review_show_time_spent: true,
+                    certificate_enabled: false,
+                    badge_enabled: false,
+                    badge_threshold_percent: 90,
+                    badge_asset: "",
+                    badge_asset_name: "",
+                    assessment_visibility: "public",
+                },
+                courseFormMode: "idle",
+                courseModalOpen: false,
+                courseForm: {
+                    id: 0,
+                    title: "",
+                    summary: "",
+                    visibility: "private",
+                    status: "draft",
+                    cover_url: "",
+                    xp_reward: 100,
+                    completion_badge_enabled: true,
+                    strict_media: true,
+                    max_media_violations: 3,
+                },
+                chapterForm: {
+                    title: "",
+                    position: "",
+                },
+                courseSectionForm: {
+                    chapter_id: 0,
+                    title: "",
+                    position: "",
+                },
+                courseBlockForm: {
+                    id: 0,
+                    section_id: 0,
+                    title: "",
+                    block_type: "rich_text",
+                    required: true,
+                    content_html: "",
+                    external_url: "",
+                    asset_id: 0,
+                    asset_label: "",
+                    test_config_id: 0,
+                    gate_type: "none",
+                    completion_threshold_percent: 95,
+                    max_media_violations: 3,
+                    xp_reward: 10,
+                },
+                courseBlockDraftOpen: false,
+                courseAssetUploading: false,
+                analyticsTestConfigId: 0,
+                assignmentFormMode: "create",
+                assignmentForm: {
+                    id: 0,
+                    test_config_id: 0,
+                    title: "",
+                    deadline_at: "",
+                    attempts_allowed: 1,
+                    required: true,
+                    pass_required: true,
+                    consume_credits: false,
+                    is_active: true,
+                    user_ids: [],
+                    group_ids: [],
+                    user_ids_text: "",
+                    group_ids_text: "",
+                },
+                groupForm: {
+                    name: "",
+                    description: "",
+                    user_ids: [],
+                    user_ids_text: "",
+                },
+                csvImport: {
+                    open: false,
+                    test_config_id: 0,
+                    file: null,
+                    result: null,
                 },
                 sectionModalOpen: false,
                 sectionModalMode: "create",
@@ -244,6 +372,17 @@ createApp({
                 return !query || title.includes(query);
             });
         },
+        filteredCourses() {
+            const courses = this.dashboard?.social_dashboard?.courses || [];
+            const query = this.testSearchQuery.trim().toLowerCase();
+            return courses.filter((course) => {
+                const title = `${course.title || ""} ${course.summary || ""}`.toLowerCase();
+                return !query || title.includes(query);
+            });
+        },
+        allLearningAssignments() {
+            return this.dashboard?.social_dashboard?.learning_assignments || [];
+        },
         availableTopics() {
             const topics = new Set();
             for (const test of this.dashboard?.social_dashboard?.tests || []) {
@@ -255,7 +394,35 @@ createApp({
             return this.testSession.questions[this.testSession.current_index] || null;
         },
         testAnsweredCount() {
-            return Object.keys(this.testSession.answers || {}).length;
+            return (this.testSession.questions || []).filter((question) => {
+                const answer = this.testSession.answers?.[question.id];
+                if (Array.isArray(answer)) return answer.length > 0;
+                return answer !== undefined && String(answer).trim().length > 0;
+            }).length;
+        },
+        testSectionProgress() {
+            const rows = [];
+            const byTitle = new Map();
+            for (const question of this.testSession.questions || []) {
+                const title = question.section_title || "Main Section";
+                if (!byTitle.has(title)) {
+                    byTitle.set(title, { title, answered: 0, total: 0 });
+                    rows.push(byTitle.get(title));
+                }
+                const item = byTitle.get(title);
+                item.total += 1;
+                const answer = this.testSession.answers?.[question.id];
+                const answered = Array.isArray(answer)
+                    ? answer.length > 0
+                    : answer !== undefined && String(answer).trim().length > 0;
+                if (answered) item.answered += 1;
+            }
+            return rows;
+        },
+        currentSectionProgressLabel() {
+            const title = this.testCurrentQuestion?.section_title || "Main Section";
+            const section = this.testSectionProgress.find((item) => item.title === title);
+            return section ? `${section.title} ${section.answered}/${section.total} answered` : "";
         },
         testUnansweredCount() {
             return Math.max((this.testSession.questions.length || 0) - this.testAnsweredCount, 0);
@@ -301,10 +468,33 @@ createApp({
                 email: user.email || "",
                 role: user.role || "user",
                 credits: Number(user.credits) || 0,
+                profilePublic: Boolean(user.profile_public),
+                profilePictureUrl: user.profile_picture_url || "",
+                showPublicAwards: Boolean(user.show_public_awards),
                 testsDone: Number(profile.tests_done) || 0,
                 passed: Number(profile.passed_tests) || 0,
                 failed: Number(profile.failed_tests) || 0,
                 successRate: Number(profile.success_rate_percent) || 0,
+            };
+        },
+        settingsPublicProfileUrl() {
+            const username = String(this.me?.username || "").trim();
+            if (!username) return "";
+            return `${window.location.origin}/profile/${encodeURIComponent(username)}`;
+        },
+        publicProfileStats() {
+            const data = this.publicProfile.data || {};
+            return {
+                username: data.username || this.publicProfile.username || "",
+                profilePictureUrl: data.profile_picture_url || "",
+                profilePublic: Boolean(data.profile_public),
+                message: data.message || "",
+                showPublicAwards: Boolean(data.show_public_awards),
+                testsDone: Number(data.tests_done) || 0,
+                passed: Number(data.passed_tests) || 0,
+                failed: Number(data.failed_tests) || 0,
+                successRate: Number(data.success_rate_percent) || 0,
+                awards: Array.isArray(data.awards) ? data.awards : [],
             };
         },
         profileTopicStats() {
@@ -710,6 +900,81 @@ createApp({
                 return username.includes(query) || email.includes(query);
             });
         },
+        filteredAssignmentUsers() {
+            const query = String(this.admin.assignmentUserSearch || "").trim().toLowerCase();
+            const users = (this.admin.users || []).filter((user) => user.is_active !== false);
+            if (!query) return users;
+            return users.filter((user) => {
+                const username = String(user.username || "").toLowerCase();
+                const email = String(user.email || "").toLowerCase();
+                return username.includes(query) || email.includes(query);
+            });
+        },
+        selectedAssignmentUsers() {
+            return this.usersByIds(this.admin.assignmentForm.user_ids || []);
+        },
+        filteredAssignmentGroups() {
+            const query = String(this.admin.assignmentGroupSearch || "").trim().toLowerCase();
+            const groups = this.admin.groups || [];
+            if (!query) return groups;
+            return groups.filter((group) => {
+                const name = String(group.name || "").toLowerCase();
+                const description = String(group.description || "").toLowerCase();
+                return name.includes(query) || description.includes(query);
+            });
+        },
+        selectedAssignmentGroups() {
+            return this.groupsByIds(this.admin.assignmentForm.group_ids || []);
+        },
+        filteredGroupUsers() {
+            const query = String(this.admin.groupUserSearch || "").trim().toLowerCase();
+            const users = (this.admin.users || []).filter((user) => user.is_active !== false);
+            if (!query) return users;
+            return users.filter((user) => {
+                const username = String(user.username || "").toLowerCase();
+                const email = String(user.email || "").toLowerCase();
+                return username.includes(query) || email.includes(query);
+            });
+        },
+        selectedGroupUsers() {
+            return this.usersByIds(this.admin.groupForm.user_ids || []);
+        },
+        filteredAdminCourses() {
+            const courses = this.admin.courses || [];
+            const query = String(this.admin.testSearchQuery || "").trim().toLowerCase();
+            if (!query) return courses;
+            return courses.filter((course) => {
+                const title = String(course.title || "").toLowerCase();
+                const summary = String(course.summary || "").toLowerCase();
+                return title.includes(query) || summary.includes(query);
+            });
+        },
+        activeAdminCourse() {
+            if (!this.admin.courses.length) return null;
+            const selectedId = Number(this.admin.selectedCourseId);
+            if (!selectedId) return null;
+            return this.admin.courses.find((item) => Number(item.id) === selectedId) || this.admin.courses[0];
+        },
+        activeAdminCourseChapters() {
+            return this.activeAdminCourse?.chapters || [];
+        },
+        activeAdminCourseSections() {
+            const sections = [];
+            for (const chapter of this.activeAdminCourseChapters) {
+                for (const section of chapter.sections || []) sections.push({ ...section, chapter_title: chapter.title });
+            }
+            return sections;
+        },
+        activeAdminCourseBlocks() {
+            const blocks = [];
+            for (const section of this.activeAdminCourseSections) {
+                for (const block of section.blocks || []) blocks.push({ ...block, section_title: section.title, chapter_title: section.chapter_title });
+            }
+            return blocks;
+        },
+        activeAdminCourseFirstSectionId() {
+            return Number(this.activeAdminCourseSections[0]?.id) || 0;
+        },
         activeAdminTestConfig() {
             if (!this.admin.test_configs.length) return null;
             const selectedId = Number(this.admin.selectedTestConfigId);
@@ -765,13 +1030,35 @@ createApp({
     },
     methods: {
         pathToView(pathname) {
-            if (pathname === "/profile") return "profile";
-            if (pathname === "/test") return "test";
-            if (pathname === "/admin") return "admin";
+            const path = String(pathname || "/").replace(/\/+$/, "") || "/";
+            if (path === "/profile/settings") return "settings";
+            if (path === "/profile") return "profile";
+            if (path.startsWith("/profile/")) {
+                const rawUsername = path.slice("/profile/".length);
+                try {
+                    this.publicProfile.username = decodeURIComponent(rawUsername);
+                } catch (_err) {
+                    this.publicProfile.username = rawUsername;
+                }
+                return "publicProfile";
+            }
+            if (path.startsWith("/courses/")) {
+                const rawId = Number(path.slice("/courses/".length).split("/")[0]);
+                this.courseSession.course_id = Number.isFinite(rawId) ? rawId : 0;
+                return "course";
+            }
+            if (path === "/test") return "test";
+            if (path === "/admin") return "admin";
             return "dashboard";
         },
         viewToPath(view) {
+            if (view === "settings") return "/profile/settings";
+            if (view === "publicProfile") {
+                const username = String(this.publicProfile.username || this.me?.username || "").trim();
+                return username ? `/profile/${encodeURIComponent(username)}` : "/dashboard";
+            }
             if (view === "profile") return "/profile";
+            if (view === "course") return this.courseSession.course_id ? `/courses/${this.courseSession.course_id}` : "/dashboard";
             if (view === "test") return "/test";
             if (view === "admin") return "/admin";
             return "/dashboard";
@@ -779,6 +1066,81 @@ createApp({
         clearNotices() {
             this.error = "";
             this.success = "";
+        },
+        emptyDashboardState() {
+            return {
+                profile: {
+                    user: { credits: 0 },
+                    tests_done: 0,
+                    success_rate_percent: 0,
+                },
+                social_dashboard: {
+                    tests: [],
+                    courses: [],
+                    assignments: [],
+                    learning_assignments: [],
+                    active_users: [],
+                    recent_results: [],
+                    following_user_ids: [],
+                    leaderboard: [],
+                },
+                comments_by_test: {},
+            };
+        },
+        normalizeCourse(course) {
+            const normalized = {
+                ...(course || {}),
+                chapters: Array.isArray(course?.chapters) ? course.chapters : [],
+                progress: course?.progress || null,
+            };
+            normalized.chapters = normalized.chapters.map((chapter) => ({
+                ...(chapter || {}),
+                sections: Array.isArray(chapter?.sections)
+                    ? chapter.sections.map((section) => ({
+                        ...(section || {}),
+                        blocks: Array.isArray(section?.blocks) ? section.blocks : [],
+                    }))
+                    : [],
+            }));
+            return normalized;
+        },
+        normalizeDashboard(data) {
+            const fallback = this.emptyDashboardState();
+            const profile = data?.profile || {};
+            const social = {
+                ...fallback.social_dashboard,
+                ...(data?.social_dashboard || {}),
+            };
+            const arrayKeys = [
+                "tests",
+                "courses",
+                "assignments",
+                "learning_assignments",
+                "active_users",
+                "recent_results",
+                "following_user_ids",
+                "leaderboard",
+            ];
+            for (const key of arrayKeys) {
+                social[key] = Array.isArray(social[key]) ? social[key] : [];
+            }
+            social.courses = social.courses.map((course) => this.normalizeCourse(course));
+            return {
+                ...fallback,
+                ...(data || {}),
+                profile: {
+                    ...fallback.profile,
+                    ...profile,
+                    user: {
+                        ...fallback.profile.user,
+                        ...(profile.user || {}),
+                    },
+                },
+                social_dashboard: social,
+                comments_by_test: data?.comments_by_test && typeof data.comments_by_test === "object"
+                    ? data.comments_by_test
+                    : {},
+            };
         },
         initTheme() {
             let stored = null;
@@ -1019,7 +1381,15 @@ createApp({
             if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
             return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
         },
-        avatarStyle(username) {
+        avatarStyle(username, imageUrl = "") {
+            const cleanImageUrl = String(imageUrl || "").trim().replace(/["\\]/g, "");
+            if (cleanImageUrl) {
+                return {
+                    backgroundImage: `url("${cleanImageUrl}")`,
+                    backgroundSize: "cover",
+                    backgroundPosition: "center",
+                };
+            }
             const text = String(username || "");
             let hash = 0;
             for (let i = 0; i < text.length; i += 1) {
@@ -1041,6 +1411,16 @@ createApp({
             this.closeProfileMenu();
             await this.setView("profile");
         },
+        async goToSettings() {
+            this.closeProfileMenu();
+            await this.setView("settings");
+        },
+        async goToOwnPublicProfile() {
+            const username = String(this.me?.username || "").trim();
+            if (!username) return;
+            this.publicProfile.username = username;
+            await this.setView("publicProfile");
+        },
         resetAdminTestFilters() {
             this.admin.testFilters = {
                 status: "",
@@ -1050,6 +1430,36 @@ createApp({
                 passing_min: "",
                 passing_max: "",
             };
+        },
+        normalizedIdList(value) {
+            if (Array.isArray(value)) {
+                return Array.from(
+                    new Set(value.map((item) => Number(item)).filter((item) => Number.isInteger(item) && item > 0)),
+                ).sort((a, b) => a - b);
+            }
+            return this.parseIdList(value);
+        },
+        usersByIds(ids) {
+            const selected = new Set(this.normalizedIdList(ids));
+            return (this.admin.users || []).filter((user) => selected.has(Number(user.id)));
+        },
+        groupsByIds(ids) {
+            const selected = new Set(this.normalizedIdList(ids));
+            return (this.admin.groups || []).filter((group) => selected.has(Number(group.id)));
+        },
+        isIdSelected(list, id) {
+            return this.normalizedIdList(list).includes(Number(id));
+        },
+        toggleIdSelection(target, field, id, checked) {
+            const selected = new Set(this.normalizedIdList(target?.[field] || []));
+            const numericId = Number(id);
+            if (!Number.isInteger(numericId) || numericId <= 0) return;
+            if (checked) selected.add(numericId);
+            else selected.delete(numericId);
+            target[field] = Array.from(selected).sort((a, b) => a - b);
+        },
+        removeIdSelection(target, field, id) {
+            this.toggleIdSelection(target, field, id, false);
         },
         roleLabel(role) {
             return String(role || "user")
@@ -1128,6 +1538,7 @@ createApp({
                 remaining_seconds: 0,
                 passing_percent: 0,
                 remaining_credits: 0,
+                assignment_id: 0,
                 max_violations: 3,
                 violation_count: 0,
                 last_violation_at: 0,
@@ -1135,9 +1546,22 @@ createApp({
                 questions: [],
                 current_index: 0,
                 answers: {},
+                time_spent_seconds: {},
+                question_started_at: 0,
                 result: null,
                 timer_id: null,
             };
+        },
+        async loadAttemptReview(attemptId) {
+            if (!attemptId) return;
+            this.attemptReview.loading = true;
+            try {
+                this.attemptReview.data = await this.request("GET", `/webapi/attempts/${attemptId}/review`);
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.attemptReview.loading = false;
+            }
         },
         safeTestForSession(test) {
             return {
@@ -1149,6 +1573,9 @@ createApp({
                 questions_per_attempt: Number(test?.questions_per_attempt) || 0,
                 question_count: Number(test?.question_count) || 0,
                 max_cheat_violations: Number(test?.max_cheat_violations) || 3,
+                assignment_id: Number(test?.assignment_id) || 0,
+                course_id: Number(test?.course_id) || 0,
+                course_block_id: Number(test?.course_block_id) || 0,
             };
         },
         enterTestMode(test) {
@@ -1164,6 +1591,138 @@ createApp({
             this.dashboard.comments_by_test = {};
             this.view = "test";
             window.history.pushState({}, "", "/test");
+        },
+        enterAssignmentMode(assignment) {
+            const test = {
+                ...(assignment?.test_config || {}),
+                assignment_id: Number(assignment?.id) || 0,
+            };
+            this.enterTestMode(test);
+        },
+        enterLearningAssignment(assignment) {
+            if (!assignment) return;
+            if (assignment.target_type === "course" && assignment.course?.id) {
+                this.openCourse(assignment.course);
+                return;
+            }
+            if (assignment.target_type === "assessment" && assignment.test_config?.id) {
+                this.enterTestMode(assignment.test_config);
+            }
+        },
+        courseProgressPercent(course) {
+            return Number(course?.progress?.percent_complete || 0);
+        },
+        courseProgressText(course) {
+            const percent = this.courseProgressPercent(course);
+            if (percent >= 100) return "Completed";
+            if (percent > 0) return `${percent.toFixed(0)}% complete`;
+            return "Not started";
+        },
+        async openCourse(course) {
+            const courseId = Number(course?.id) || 0;
+            if (!courseId) return;
+            this.clearNotices();
+            this.courseSession.course_id = courseId;
+            this.view = "course";
+            window.history.pushState({}, "", `/courses/${courseId}`);
+            await this.loadCourseDetail(courseId);
+        },
+        async loadCourseDetail(courseId = this.courseSession.course_id) {
+            if (!courseId) return;
+            this.courseSession.loading = true;
+            try {
+                const course = await this.request("GET", `/webapi/courses/${courseId}`);
+                this.courseSession.course = course;
+                this.courseSession.course_id = Number(course.id) || Number(courseId);
+                if (!this.courseSession.active_block_id) {
+                    const first = this.firstAvailableCourseBlock(course);
+                    this.courseSession.active_block_id = Number(first?.id) || 0;
+                }
+            } catch (error) {
+                this.error = error.message;
+                this.courseSession.course = null;
+            } finally {
+                this.courseSession.loading = false;
+            }
+        },
+        firstAvailableCourseBlock(course = this.courseSession.course) {
+            for (const chapter of course?.chapters || []) {
+                for (const section of chapter.sections || []) {
+                    for (const block of section.blocks || []) {
+                        if (!block.locked) return block;
+                    }
+                }
+            }
+            return null;
+        },
+        activeCourseBlock() {
+            const targetId = Number(this.courseSession.active_block_id) || 0;
+            for (const chapter of this.courseSession.course?.chapters || []) {
+                for (const section of chapter.sections || []) {
+                    for (const block of section.blocks || []) {
+                        if (Number(block.id) === targetId) return block;
+                    }
+                }
+            }
+            return this.firstAvailableCourseBlock();
+        },
+        selectCourseBlock(block) {
+            if (!block || block.locked) return;
+            this.courseSession.active_block_id = Number(block.id) || 0;
+        },
+        courseBlockIcon(block) {
+            const type = block?.block_type || "";
+            if (type === "video") return "bi-play-btn";
+            if (type === "image") return "bi-image";
+            if (type === "file") return "bi-file-earmark-text";
+            if (type === "link") return "bi-link-45deg";
+            if (type === "assessment") return "bi-ui-checks";
+            return "bi-text-paragraph";
+        },
+        renderedBlockHtml(block) {
+            return block?.content?.html || "";
+        },
+        async completeCourseBlock(block, progressPercent = 100, extra = {}) {
+            if (!block || block.locked) return;
+            this.busy = true;
+            try {
+                const course = await this.request("POST", `/webapi/courses/${this.courseSession.course_id}/blocks/${block.id}/progress`, {
+                    progress_percent: progressPercent,
+                    media_position_seconds: Number(extra.media_position_seconds) || 0,
+                    media_duration_seconds: Number(extra.media_duration_seconds) || 0,
+                    completed: true,
+                    violation_reason: extra.violation_reason || null,
+                });
+                this.courseSession.course = course;
+                await this.loadDashboard();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async reportCourseMediaViolation(block, reason) {
+            if (!block) return;
+            try {
+                this.courseSession.course = await this.request("POST", `/webapi/courses/${this.courseSession.course_id}/blocks/${block.id}/progress`, {
+                    progress_percent: Number(block.progress?.progress_percent || 0),
+                    media_position_seconds: Number(block.progress?.media_position_seconds || 0),
+                    media_duration_seconds: Number(block.progress?.media_duration_seconds || 0),
+                    completed: false,
+                    violation_reason: reason,
+                });
+            } catch (error) {
+                this.error = error.message;
+            }
+        },
+        async startCourseAssessment(block) {
+            if (!block?.test_config) return;
+            this.enterTestMode({
+                ...block.test_config,
+                course_id: Number(this.courseSession.course_id),
+                course_block_id: Number(block.id),
+            });
+            await this.startWebTest(this.testSession.test);
         },
         startTestTimer() {
             this.clearTestTimer();
@@ -1192,7 +1751,10 @@ createApp({
             this.testSession.loading = true;
             this.busy = true;
             try {
-                const payload = await this.request("POST", `/webapi/tests/start/${selectedTest.id}`);
+                const assignmentSuffix = selectedTest.assignment_id ? `?assignment_id=${selectedTest.assignment_id}` : "";
+                const payload = selectedTest.course_id && selectedTest.course_block_id
+                    ? await this.request("POST", `/webapi/courses/${selectedTest.course_id}/assessment-blocks/${selectedTest.course_block_id}/start`)
+                    : await this.request("POST", `/webapi/tests/start/${selectedTest.id}${assignmentSuffix}`);
                 this.testSession = {
                     active: true,
                     loading: false,
@@ -1204,6 +1766,7 @@ createApp({
                     remaining_seconds: Number(payload.duration_seconds) || 0,
                     passing_percent: Number(payload.passing_percent) || 0,
                     remaining_credits: Number(payload.remaining_credits) || 0,
+                    assignment_id: Number(payload.assignment_id) || Number(selectedTest.assignment_id) || 0,
                     max_violations: Number(payload.max_cheat_violations) || 3,
                     violation_count: 0,
                     last_violation_at: 0,
@@ -1211,6 +1774,8 @@ createApp({
                     questions: payload.questions || [],
                     current_index: 0,
                     answers: {},
+                    time_spent_seconds: {},
+                    question_started_at: Date.now(),
                     result: null,
                     timer_id: null,
                 };
@@ -1291,10 +1856,12 @@ createApp({
         handleTestVisibilityChange() {
             if (document.hidden) {
                 this.reportTestViolation("tab_hidden");
+                if (this.view === "course") this.reportCourseMediaViolation(this.activeCourseBlock(), "tab_hidden");
             }
         },
         handleTestWindowBlur() {
             this.reportTestViolation("window_blur");
+            if (this.view === "course") this.reportCourseMediaViolation(this.activeCourseBlock(), "window_blur");
         },
         handleTestPageHide() {
             if (!this.testSession.active || this.testSession.result || !this.testSession.attempt_id) return;
@@ -1320,6 +1887,63 @@ createApp({
             event.preventDefault();
             this.reportTestViolation(event.type);
         },
+        closeTopModal() {
+            if (this.admin.confirmModalOpen) {
+                this.closeConfirmModal();
+                return true;
+            }
+            if (this.admin.csvImport?.open) {
+                this.closeCsvImport();
+                return true;
+            }
+            if (this.admin.groupModalOpen) {
+                this.closeGroupModal();
+                return true;
+            }
+            if (this.admin.assignmentModalOpen) {
+                this.closeAssignmentModal();
+                return true;
+            }
+            if (this.admin.questionModalOpen) {
+                this.closeQuestionModal();
+                return true;
+            }
+            if (this.admin.batchModalOpen) {
+                this.closeBatchModal();
+                return true;
+            }
+            if (this.admin.sectionModalOpen) {
+                this.closeSectionModal();
+                return true;
+            }
+            if (this.admin.testModalOpen) {
+                this.closeTestModal();
+                return true;
+            }
+            if (this.admin.userModalOpen) {
+                this.closeUserModal();
+                return true;
+            }
+            if (this.resultsModal.open) {
+                this.closeResults();
+                return true;
+            }
+            if (this.testSession.submit_confirm_open) {
+                this.closeSubmitConfirm();
+                return true;
+            }
+            return false;
+        },
+        handleGlobalKeydown(event) {
+            if (event.key === "Escape" || event.key === "Esc") {
+                if (this.closeTopModal()) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
+            }
+            this.handleTestKeydown(event);
+        },
         handleTestKeydown(event) {
             if (!this.testSession.active || this.testSession.result) return;
             const key = String(event.key || "").toLowerCase();
@@ -1333,9 +1957,20 @@ createApp({
                 this.reportTestViolation(`blocked_key_${key}`);
             }
         },
+        recordQuestionTime() {
+            const question = this.testCurrentQuestion;
+            if (!question || !this.testSession.question_started_at) return;
+            const elapsed = Math.max(Math.round((Date.now() - this.testSession.question_started_at) / 1000), 0);
+            if (!elapsed) return;
+            const current = Number(this.testSession.time_spent_seconds?.[question.id]) || 0;
+            this.testSession.time_spent_seconds[question.id] = current + elapsed;
+            this.testSession.question_started_at = Date.now();
+        },
         goToTestQuestion(index) {
             if (index < 0 || index >= this.testSession.questions.length) return;
+            this.recordQuestionTime();
             this.testSession.current_index = index;
+            this.testSession.question_started_at = Date.now();
         },
         openSubmitConfirm() {
             if (!this.testSession.active || this.testSession.submitting || this.testSession.result) return;
@@ -1352,16 +1987,22 @@ createApp({
                 return;
             }
             this.clearNotices();
+            this.recordQuestionTime();
             this.testSession.submit_confirm_open = false;
             this.testSession.submitting = true;
             this.busy = true;
             try {
                 const result = await this.request("POST", `/webapi/tests/submit/${this.testSession.attempt_id}`, {
                     answers: this.testSession.answers,
+                    time_spent_seconds: this.testSession.time_spent_seconds,
                 });
                 this.clearTestTimer();
                 this.testSession.result = result;
                 this.testSession.active = false;
+                await this.loadAttemptReview(result.attempt_id);
+                if (this.testSession.test?.course_id) {
+                    await this.loadCourseDetail(this.testSession.test.course_id);
+                }
                 await this.loadDashboard();
                 this.success = reason === "timer" ? "Time is up. Test submitted." : "Test submitted.";
             } catch (error) {
@@ -1380,6 +2021,16 @@ createApp({
             this.admin.activeTab = tab;
             if (tab === "users" && this.admin.selectedUserId && !this.admin.selectedUserStats) {
                 await this.selectUser({ silent: true });
+            }
+            if (tab === "analytics" && !this.admin.analytics.length) {
+                await this.loadQuestionAnalytics();
+            }
+            if (tab === "assignments" && !this.admin.assignmentForm.test_config_id) {
+                this.prepareAssignmentForm();
+            }
+            if (tab === "courses" && !this.admin.courseModalOpen) {
+                if (this.activeAdminCourse) this.prepareCourseForm(this.activeAdminCourse);
+                else this.clearCourseEditor();
             }
         },
         async selectAdminUser(userId) {
@@ -1427,6 +2078,39 @@ createApp({
         isSectionFullySelected(section) {
             const questions = this.sectionQuestions(section?.id);
             return Boolean(questions.length) && questions.every((question) => this.isQuestionSelected(question.id));
+        },
+        sectionSelectedQuestionCount(section) {
+            const selected = new Set(this.admin.selectedQuestionIds.map((item) => Number(item)));
+            return this.sectionQuestions(section?.id).filter((question) => selected.has(Number(question.id))).length;
+        },
+        isAdminSectionCollapsed(section) {
+            const id = Number(section?.id) || 0;
+            return Boolean(id) && this.admin.collapsedSectionIds.includes(id);
+        },
+        toggleAdminSectionCollapse(section) {
+            const id = Number(section?.id) || 0;
+            if (!id) return;
+            const collapsed = new Set(this.admin.collapsedSectionIds.map((item) => Number(item)));
+            if (collapsed.has(id)) collapsed.delete(id);
+            else collapsed.add(id);
+            this.admin.collapsedSectionIds = Array.from(collapsed).sort((a, b) => a - b);
+        },
+        setAllAdminSectionsCollapsed(collapsed) {
+            if (!collapsed) {
+                this.admin.collapsedSectionIds = [];
+                return;
+            }
+            this.admin.collapsedSectionIds = this.activeAdminTestSections
+                .map((section) => Number(section.id) || 0)
+                .filter(Boolean)
+                .sort((a, b) => a - b);
+        },
+        pruneAdminCollapsedSections() {
+            const validSectionIds = new Set((this.admin.sections || []).map((section) => Number(section.id)).filter(Boolean));
+            this.admin.collapsedSectionIds = this.admin.collapsedSectionIds
+                .map((item) => Number(item) || 0)
+                .filter((id) => validSectionIds.has(id))
+                .sort((a, b) => a - b);
         },
         clearSelectedQuestions() {
             this.admin.selectedQuestionIds = [];
@@ -1554,7 +2238,19 @@ createApp({
                 questions_per_attempt: 0,
                 shuffle_options: true,
                 max_cheat_violations: 3,
-                is_active: true,
+                is_active: false,
+                status: "draft",
+                review_show_section_breakdown: true,
+                review_show_wrong_answers: true,
+                review_show_correct_answers: true,
+                review_show_open_answers: true,
+                review_show_time_spent: true,
+                certificate_enabled: false,
+                badge_enabled: false,
+                badge_threshold_percent: 90,
+                badge_asset: "",
+                badge_asset_name: "",
+                assessment_visibility: "public",
             };
         },
         openCreateTestMode() {
@@ -1614,7 +2310,84 @@ createApp({
                 shuffle_options: Boolean(config.shuffle_options),
                 max_cheat_violations: Number(config.max_cheat_violations) || 3,
                 is_active: Boolean(config.is_active),
+                status: config.status || (config.is_active ? "active" : "inactive"),
+                review_show_section_breakdown: config.review_show_section_breakdown !== false,
+                review_show_wrong_answers: config.review_show_wrong_answers !== false,
+                review_show_correct_answers: config.review_show_correct_answers !== false,
+                review_show_open_answers: config.review_show_open_answers !== false,
+                review_show_time_spent: config.review_show_time_spent !== false,
+                certificate_enabled: Boolean(config.certificate_enabled),
+                badge_enabled: Boolean(config.badge_enabled),
+                badge_threshold_percent: Number(config.badge_threshold_percent) || 90,
+                badge_asset: config.badge_asset || "",
+                badge_asset_name: config.badge_asset ? "Uploaded SVG" : "",
+                assessment_visibility: config.assessment_visibility || "public",
             };
+        },
+        triggerBadgeSvgUpload() {
+            this.$refs.badgeSvgInput?.click();
+        },
+        sanitizeBadgeSvg(rawSvg) {
+            const raw = String(rawSvg || "").trim();
+            if (!raw || !raw.toLowerCase().includes("<svg")) return "";
+            const parser = new DOMParser();
+            const documentNode = parser.parseFromString(raw, "image/svg+xml");
+            if (documentNode.querySelector("parsererror")) return "";
+            const root = documentNode.documentElement;
+            if (!root || root.tagName.toLowerCase() !== "svg") return "";
+            root.querySelectorAll("script, foreignObject, iframe, object, embed").forEach((node) => node.remove());
+            root.querySelectorAll("*").forEach((node) => {
+                for (const attribute of Array.from(node.attributes)) {
+                    const name = attribute.name.toLowerCase();
+                    const value = String(attribute.value || "").trim().toLowerCase();
+                    if (name.startsWith("on") || value.includes("javascript:") || value.startsWith("data:text/html")) {
+                        node.removeAttribute(attribute.name);
+                    }
+                }
+            });
+            return new XMLSerializer().serializeToString(root);
+        },
+        handleBadgeSvgUpload(event) {
+            const input = event?.target;
+            const file = input?.files?.[0];
+            if (!file) return;
+            const fileName = String(file.name || "");
+            const lowerName = fileName.toLowerCase();
+            const fileType = String(file.type || "").toLowerCase();
+            if (!lowerName.endsWith(".svg") && fileType !== "image/svg+xml") {
+                this.error = "Upload an SVG file.";
+                input.value = "";
+                return;
+            }
+            if (file.size > 200 * 1024) {
+                this.error = "Badge SVG must be 200 KB or smaller.";
+                input.value = "";
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                const sanitized = this.sanitizeBadgeSvg(reader.result);
+                if (!sanitized) {
+                    this.error = "The selected SVG could not be read.";
+                    input.value = "";
+                    return;
+                }
+                this.admin.testForm.badge_asset = sanitized;
+                this.admin.testForm.badge_asset_name = fileName;
+                this.clearNotices();
+            };
+            reader.onerror = () => {
+                this.error = "The selected SVG could not be read.";
+                input.value = "";
+            };
+            reader.readAsText(file);
+        },
+        removeBadgeSvgUpload() {
+            this.admin.testForm.badge_asset = "";
+            this.admin.testForm.badge_asset_name = "";
+            if (this.$refs.badgeSvgInput) {
+                this.$refs.badgeSvgInput.value = "";
+            }
         },
         resetSectionForm(config = this.activeAdminTestConfig) {
             const nextPosition = this.activeAdminTestSections.length + 1;
@@ -2126,32 +2899,35 @@ createApp({
             }
             this.busy = true;
             try {
+                const payload = {
+                    topic_name: form.topic_name,
+                    level_name: form.level_name,
+                    duration_minutes: Number(form.duration_minutes),
+                    passing_percent: Number(form.passing_percent),
+                    questions_per_attempt: Number(form.questions_per_attempt) || 0,
+                    shuffle_options: Boolean(form.shuffle_options),
+                    max_cheat_violations: penaltyLimit,
+                    is_active: Boolean(form.is_active),
+                    status: form.status || "draft",
+                    review_show_section_breakdown: Boolean(form.review_show_section_breakdown),
+                    review_show_wrong_answers: Boolean(form.review_show_wrong_answers),
+                    review_show_correct_answers: Boolean(form.review_show_correct_answers),
+                    review_show_open_answers: Boolean(form.review_show_open_answers),
+                    review_show_time_spent: Boolean(form.review_show_time_spent),
+                    certificate_enabled: Boolean(form.certificate_enabled),
+                    badge_enabled: Boolean(form.badge_enabled),
+                    badge_threshold_percent: Number(form.badge_threshold_percent) || 90,
+                    badge_asset: String(form.badge_asset || "").trim() || null,
+                    assessment_visibility: form.assessment_visibility || "public",
+                };
                 if (this.admin.testFormMode === "update" && form.id) {
-                    await this.request("PATCH", `/webapi/admin/test-configs/${form.id}`, {
-                        topic_name: form.topic_name,
-                        level_name: form.level_name,
-                        duration_minutes: Number(form.duration_minutes),
-                        passing_percent: Number(form.passing_percent),
-                        questions_per_attempt: Number(form.questions_per_attempt) || 0,
-                        shuffle_options: Boolean(form.shuffle_options),
-                        max_cheat_violations: penaltyLimit,
-                        is_active: Boolean(form.is_active),
-                    });
+                    await this.request("PATCH", `/webapi/admin/test-configs/${form.id}`, payload);
                     this.success = "Test updated.";
                     await this.loadAdmin();
                     const fresh = this.admin.test_configs.find((item) => item.id === form.id);
                     if (fresh) this.prepareEditTest(fresh);
                 } else {
-                    const created = await this.request("POST", "/webapi/admin/test-configs", {
-                        topic_name: form.topic_name,
-                        level_name: form.level_name,
-                        duration_minutes: Number(form.duration_minutes),
-                        passing_percent: Number(form.passing_percent),
-                        questions_per_attempt: Number(form.questions_per_attempt) || 0,
-                        shuffle_options: Boolean(form.shuffle_options),
-                        max_cheat_violations: penaltyLimit,
-                        is_active: Boolean(form.is_active),
-                    });
+                    const created = await this.request("POST", "/webapi/admin/test-configs", payload);
                     this.success = "Test created.";
                     await this.loadAdmin();
                     const createdId = Number(created?.id || 0);
@@ -2172,6 +2948,641 @@ createApp({
                     }
                 }
                 this.closeTestModal();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async publishAdminTest() {
+            const target = this.activeAdminTestConfig;
+            if (!target) return;
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("POST", `/webapi/admin/test-configs/${target.id}/publish`);
+                this.success = "Test published.";
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        parseIdList(value) {
+            return String(value || "")
+                .split(/[,\s]+/)
+                .map((item) => Number(item))
+                .filter((item) => Number.isInteger(item) && item > 0);
+        },
+        async loadQuestionAnalytics() {
+            this.clearNotices();
+            const targetId = Number(this.admin.analyticsTestConfigId) || Number(this.activeAdminTestConfig?.id) || 0;
+            this.busy = true;
+            try {
+                const suffix = targetId ? `?test_config_id=${targetId}` : "";
+                this.admin.analytics = await this.request("GET", `/webapi/admin/question-analytics${suffix}`);
+                this.admin.analyticsTestConfigId = targetId;
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        selectAdminCourse(courseId) {
+            this.admin.selectedCourseId = Number(courseId) || 0;
+            this.admin.courseModalOpen = false;
+            this.prepareCourseForm(this.activeAdminCourse || null);
+        },
+        openCreateCourseMode() {
+            this.openCreateCourseModal();
+        },
+        openCreateCourseModal() {
+            this.admin.selectedCourseId = 0;
+            this.prepareCourseForm(null);
+            this.admin.courseModalOpen = true;
+        },
+        openEditCourseModal(course = this.activeAdminCourse) {
+            if (!course?.id) return;
+            this.admin.selectedCourseId = Number(course.id) || this.admin.selectedCourseId;
+            this.prepareCourseForm(course);
+            this.admin.courseModalOpen = true;
+        },
+        closeCourseModal() {
+            this.admin.courseModalOpen = false;
+            if (!this.activeAdminCourse && this.admin.courses.length) {
+                this.admin.selectedCourseId = Number(this.admin.courses[0].id) || 0;
+            }
+            if (this.activeAdminCourse) this.prepareCourseForm(this.activeAdminCourse);
+            else this.clearCourseEditor();
+        },
+        clearCourseEditor() {
+            this.admin.courseModalOpen = false;
+            this.admin.courseFormMode = "idle";
+            this.admin.courseForm = {
+                id: 0,
+                title: "",
+                summary: "",
+                visibility: "private",
+                status: "draft",
+                cover_url: "",
+                xp_reward: 100,
+                completion_badge_enabled: true,
+                strict_media: true,
+                max_media_violations: 3,
+            };
+            this.resetCourseBlockForm();
+        },
+        prepareCourseForm(course = null) {
+            this.admin.courseFormMode = course ? "update" : "create";
+            this.admin.courseForm = {
+                id: Number(course?.id) || 0,
+                title: String(course?.title || ""),
+                summary: String(course?.summary || ""),
+                visibility: String(course?.visibility || "private"),
+                status: String(course?.status || "draft"),
+                cover_url: String(course?.cover_url || ""),
+                xp_reward: Number(course?.xp_reward) || 100,
+                completion_badge_enabled: course ? Boolean(course.completion_badge_enabled) : true,
+                strict_media: course ? Boolean(course.strict_media) : true,
+                max_media_violations: Number(course?.max_media_violations) || 3,
+            };
+            this.resetCourseBlockForm();
+        },
+        resetCourseBlockForm() {
+            this.admin.courseBlockForm = {
+                id: 0,
+                section_id: this.activeAdminCourseFirstSectionId,
+                title: "",
+                block_type: "rich_text",
+                required: true,
+                content_html: "",
+                external_url: "",
+                asset_id: 0,
+                asset_label: "",
+                test_config_id: 0,
+                gate_type: "none",
+                completion_threshold_percent: 95,
+                max_media_violations: 3,
+                xp_reward: 10,
+            };
+            this.admin.courseBlockDraftOpen = false;
+        },
+        courseBlockKindLabel(blockOrType) {
+            const type = typeof blockOrType === "string" ? blockOrType : blockOrType?.block_type;
+            const labels = {
+                rich_text: "Lesson",
+                image: "Image",
+                video: "Video",
+                file: "File",
+                link: "Link",
+                assessment: "Assessment",
+            };
+            return labels[type] || "Content";
+        },
+        startCourseContentItem(section, blockType = "rich_text") {
+            const sectionId = Number(section?.id) || this.activeAdminCourseFirstSectionId;
+            this.resetCourseBlockForm();
+            this.admin.courseBlockForm.section_id = sectionId;
+            this.admin.courseBlockForm.block_type = blockType;
+            this.admin.courseBlockForm.gate_type = blockType === "assessment" ? "inline" : "none";
+            if (blockType === "assessment") this.admin.courseBlockForm.required = true;
+            this.admin.courseBlockDraftOpen = true;
+        },
+        editCourseBlock(block) {
+            this.admin.courseBlockDraftOpen = false;
+            this.admin.courseBlockForm = {
+                id: Number(block?.id) || 0,
+                section_id: Number(block?.section_id) || this.activeAdminCourseFirstSectionId,
+                title: String(block?.title || ""),
+                block_type: String(block?.block_type || "rich_text"),
+                required: block ? Boolean(block.required) : true,
+                content_html: String(block?.content?.html || ""),
+                external_url: String(block?.external_url || ""),
+                asset_id: Number(block?.asset?.id) || 0,
+                asset_label: block?.asset?.filename || "",
+                test_config_id: Number(block?.test_config?.id) || 0,
+                gate_type: String(block?.gate_type || "none"),
+                completion_threshold_percent: Number(block?.completion_threshold_percent) || 95,
+                max_media_violations: Number(block?.max_media_violations) || 3,
+                xp_reward: Number(block?.xp_reward) || 10,
+            };
+        },
+        isCourseBlockDraftForSection(section) {
+            return Boolean(this.admin.courseBlockDraftOpen)
+                && !Number(this.admin.courseBlockForm.id)
+                && Number(this.admin.courseBlockForm.section_id) === Number(section?.id);
+        },
+        isCourseBlockEditing(block) {
+            return !this.admin.courseBlockDraftOpen
+                && Number(this.admin.courseBlockForm.id) === Number(block?.id);
+        },
+        courseSectionContentCount(section) {
+            return Array.isArray(section?.blocks) ? section.blocks.length : 0;
+        },
+        courseChapterContentCount(chapter) {
+            return (chapter?.sections || []).reduce((total, section) => total + this.courseSectionContentCount(section), 0);
+        },
+        async saveCourse() {
+            const form = this.admin.courseForm;
+            const payload = {
+                title: String(form.title || "").trim(),
+                summary: String(form.summary || "").trim(),
+                visibility: form.visibility || "private",
+                status: form.status || "draft",
+                cover_url: String(form.cover_url || "").trim() || null,
+                xp_reward: Number(form.xp_reward) || 0,
+                completion_badge_enabled: Boolean(form.completion_badge_enabled),
+                strict_media: Boolean(form.strict_media),
+                max_media_violations: Number(form.max_media_violations) || 0,
+            };
+            if (!payload.title) {
+                this.error = "Course title is required.";
+                return;
+            }
+            this.clearNotices();
+            this.busy = true;
+            try {
+                const saved = this.admin.courseFormMode === "update" && form.id
+                    ? await this.request("PATCH", `/webapi/admin/courses/${form.id}`, payload)
+                    : await this.request("POST", "/webapi/admin/courses", payload);
+                this.success = this.admin.courseFormMode === "update" ? "Course updated." : "Course created.";
+                await this.loadAdmin();
+                this.admin.selectedCourseId = Number(saved.id) || this.admin.selectedCourseId;
+                this.prepareCourseForm(this.activeAdminCourse || saved);
+                this.admin.courseModalOpen = false;
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async publishCourse() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) return;
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("POST", `/webapi/admin/courses/${course.id}/publish`);
+                this.success = "Course published.";
+                await this.loadAdmin();
+                this.prepareCourseForm(this.activeAdminCourse);
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async deleteCourse(course) {
+            if (!course?.id) return;
+            this.busy = true;
+            try {
+                await this.request("DELETE", `/webapi/admin/courses/${course.id}`);
+                this.success = "Course deleted.";
+                await this.loadAdmin();
+                if (this.activeAdminCourse) this.prepareCourseForm(this.activeAdminCourse);
+                else this.clearCourseEditor();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async saveCourseChapter() {
+            const course = this.activeAdminCourse;
+            const title = String(this.admin.chapterForm.title || "").trim();
+            if (!course?.id || !title) return;
+            this.busy = true;
+            try {
+                await this.request("POST", `/webapi/admin/courses/${course.id}/chapters`, {
+                    title,
+                    position: Number(this.admin.chapterForm.position) || null,
+                });
+                this.admin.chapterForm = { title: "", position: "" };
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async saveCourseSection() {
+            const chapterId = Number(this.admin.courseSectionForm.chapter_id) || Number(this.activeAdminCourseChapters[0]?.id) || 0;
+            const title = String(this.admin.courseSectionForm.title || "").trim();
+            if (!chapterId || !title) return;
+            this.busy = true;
+            try {
+                await this.request("POST", `/webapi/admin/course-chapters/${chapterId}/sections`, {
+                    title,
+                    position: Number(this.admin.courseSectionForm.position) || null,
+                });
+                this.admin.courseSectionForm = { chapter_id: 0, title: "", position: "" };
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async saveCourseSectionForChapter(chapter) {
+            const chapterId = Number(chapter?.id) || 0;
+            const title = String(chapter?.new_section_title || "").trim();
+            if (!chapterId || !title) return;
+            this.busy = true;
+            try {
+                await this.request("POST", `/webapi/admin/course-chapters/${chapterId}/sections`, {
+                    title,
+                    position: Number(chapter?.new_section_position) || null,
+                });
+                chapter.new_section_title = "";
+                chapter.new_section_position = "";
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async updateCourseChapter(chapter) {
+            const chapterId = Number(chapter?.id) || 0;
+            const title = String(chapter?.title || "").trim();
+            if (!chapterId || !title) return;
+            this.busy = true;
+            try {
+                await this.request("PATCH", `/webapi/admin/course-chapters/${chapterId}`, {
+                    title,
+                    position: Number(chapter?.position) || null,
+                });
+                this.success = "Chapter updated.";
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async updateCourseSection(section) {
+            const sectionId = Number(section?.id) || 0;
+            const title = String(section?.title || "").trim();
+            if (!sectionId || !title) return;
+            this.busy = true;
+            try {
+                await this.request("PATCH", `/webapi/admin/course-sections/${sectionId}`, {
+                    title,
+                    position: Number(section?.position) || null,
+                });
+                this.success = "Section updated.";
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        courseBlockPayload() {
+            const form = this.admin.courseBlockForm;
+            const content = {};
+            if (form.block_type === "rich_text") content.html = form.content_html || "";
+            return {
+                section_id: Number(form.section_id) || this.activeAdminCourseFirstSectionId,
+                title: String(form.title || "").trim(),
+                block_type: form.block_type || "rich_text",
+                required: Boolean(form.required),
+                content,
+                asset_id: Number(form.asset_id) || null,
+                external_url: String(form.external_url || "").trim() || null,
+                test_config_id: Number(form.test_config_id) || null,
+                gate_type: form.block_type === "assessment" ? (form.gate_type || "inline") : "none",
+                completion_threshold_percent: Number(form.completion_threshold_percent) || 95,
+                max_media_violations: Number(form.max_media_violations) || 0,
+                xp_reward: Number(form.xp_reward) || 0,
+            };
+        },
+        async saveCourseBlock() {
+            const payload = this.courseBlockPayload();
+            if (!payload.section_id || !payload.title) {
+                this.error = "Content item needs a section and title.";
+                return;
+            }
+            this.clearNotices();
+            this.busy = true;
+            try {
+                if (this.admin.courseBlockForm.id) {
+                    await this.request("PATCH", `/webapi/admin/course-blocks/${this.admin.courseBlockForm.id}`, payload);
+                    this.success = "Content item updated.";
+                } else {
+                    await this.request("POST", `/webapi/admin/course-sections/${payload.section_id}/blocks`, payload);
+                    this.success = "Content item added.";
+                }
+                this.resetCourseBlockForm();
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async deleteCourseBlock(block) {
+            if (!block?.id) return;
+            this.busy = true;
+            try {
+                await this.request("DELETE", `/webapi/admin/course-blocks/${block.id}`);
+                this.success = "Content item deleted.";
+                await this.loadAdmin();
+                this.resetCourseBlockForm();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async uploadCourseAsset(event) {
+            const file = event?.target?.files?.[0];
+            if (!file) return;
+            this.admin.courseAssetUploading = true;
+            try {
+                const form = new FormData();
+                form.append("file", file);
+                const response = await fetch("/webapi/admin/assets/upload", {
+                    method: "POST",
+                    body: form,
+                    credentials: "same-origin",
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.detail || "Asset upload failed.");
+                this.admin.courseBlockForm.asset_id = Number(data.id) || 0;
+                this.admin.courseBlockForm.asset_label = data.filename || file.name;
+                if (["image", "video", "file"].includes(this.admin.courseBlockForm.block_type)) {
+                    this.admin.courseBlockForm.external_url = "";
+                }
+                this.success = "Asset uploaded.";
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.admin.courseAssetUploading = false;
+                if (event?.target) event.target.value = "";
+            }
+        },
+        prepareAssignmentForm(assignment = null) {
+            this.admin.assignmentFormMode = assignment ? "update" : "create";
+            this.admin.assignmentForm = {
+                id: Number(assignment?.id) || 0,
+                test_config_id: Number(assignment?.test_config_id) || Number(this.activeAdminTestConfig?.id) || 0,
+                title: assignment?.title || "",
+                deadline_at: assignment?.deadline_at ? String(assignment.deadline_at).slice(0, 16) : "",
+                attempts_allowed: Number(assignment?.attempts_allowed) || 1,
+                required: assignment ? Boolean(assignment.required) : true,
+                pass_required: assignment ? Boolean(assignment.pass_required) : true,
+                consume_credits: Boolean(assignment?.consume_credits),
+                is_active: assignment ? Boolean(assignment.is_active) : true,
+                user_ids: this.normalizedIdList(assignment?.user_ids || []),
+                group_ids: this.normalizedIdList(assignment?.group_ids || []),
+                user_ids_text: (assignment?.user_ids || []).join(", "),
+                group_ids_text: (assignment?.group_ids || []).join(", "),
+            };
+            this.admin.assignmentUserSearch = "";
+            this.admin.assignmentGroupSearch = "";
+        },
+        openCreateAssignmentModal() {
+            this.prepareAssignmentForm();
+            this.admin.assignmentModalOpen = true;
+        },
+        openEditAssignmentModal(assignment) {
+            this.prepareAssignmentForm(assignment);
+            this.admin.assignmentModalOpen = true;
+        },
+        closeAssignmentModal() {
+            this.admin.assignmentModalOpen = false;
+        },
+        openCreateGroupModal() {
+            this.admin.groupForm = { name: "", description: "", user_ids: [], user_ids_text: "" };
+            this.admin.groupUserSearch = "";
+            this.admin.groupModalOpen = true;
+        },
+        closeGroupModal() {
+            this.admin.groupModalOpen = false;
+        },
+        async saveAssignment() {
+            const form = this.admin.assignmentForm;
+            const payload = {
+                test_config_id: Number(form.test_config_id),
+                title: String(form.title || "").trim(),
+                deadline_at: form.deadline_at ? new Date(form.deadline_at).toISOString() : null,
+                attempts_allowed: Number(form.attempts_allowed) || 1,
+                required: Boolean(form.required),
+                pass_required: Boolean(form.pass_required),
+                consume_credits: Boolean(form.consume_credits),
+                is_active: Boolean(form.is_active),
+                user_ids: this.normalizedIdList(form.user_ids),
+                group_ids: this.normalizedIdList(form.group_ids),
+            };
+            if (!payload.test_config_id || !payload.title) {
+                this.error = "Assignment needs a test and title.";
+                return;
+            }
+            if (!payload.user_ids.length && !payload.group_ids.length) {
+                this.error = "Choose at least one user or group.";
+                return;
+            }
+            this.clearNotices();
+            this.busy = true;
+            try {
+                if (this.admin.assignmentFormMode === "update" && form.id) {
+                    await this.request("PATCH", `/webapi/admin/assignments/${form.id}`, payload);
+                    this.success = "Assignment updated.";
+                } else {
+                    await this.request("POST", "/webapi/admin/assignments", payload);
+                    this.success = "Assignment created.";
+                }
+                await this.loadAdmin();
+                this.prepareAssignmentForm();
+                this.closeAssignmentModal();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async createCourseAssignment() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) return;
+            const title = `Course: ${course.title}`;
+            const userIds = this.normalizedIdList(this.admin.assignmentForm.user_ids);
+            const groupIds = this.normalizedIdList(this.admin.assignmentForm.group_ids);
+            if (!userIds.length && !groupIds.length) {
+                this.error = "Choose users or groups in the Assign tab first.";
+                return;
+            }
+            this.busy = true;
+            try {
+                await this.request("POST", "/webapi/admin/learning-assignments", {
+                    target_type: "course",
+                    course_id: Number(course.id),
+                    test_config_id: null,
+                    title,
+                    deadline_at: this.admin.assignmentForm.deadline_at ? new Date(this.admin.assignmentForm.deadline_at).toISOString() : null,
+                    required: true,
+                    pass_required: true,
+                    consume_credits: false,
+                    is_active: true,
+                    user_ids: userIds,
+                    group_ids: groupIds,
+                });
+                this.success = "Course assignment created.";
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async deleteAssignment(assignment) {
+            if (!assignment?.id) return;
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("DELETE", `/webapi/admin/assignments/${assignment.id}`);
+                this.success = "Assignment deleted.";
+                await this.loadAdmin();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async saveGroup() {
+            const payload = {
+                name: String(this.admin.groupForm.name || "").trim(),
+                description: String(this.admin.groupForm.description || "").trim(),
+                user_ids: this.normalizedIdList(this.admin.groupForm.user_ids),
+            };
+            if (!payload.name) {
+                this.error = "Group name is required.";
+                return;
+            }
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("POST", "/webapi/admin/groups", payload);
+                this.success = "Group saved.";
+                this.admin.groupForm = { name: "", description: "", user_ids: [], user_ids_text: "" };
+                this.admin.groupUserSearch = "";
+                await this.loadAdmin();
+                this.closeGroupModal();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        openCsvImport() {
+            this.admin.csvImport = {
+                open: true,
+                test_config_id: Number(this.activeAdminTestConfig?.id) || 0,
+                file: null,
+                result: null,
+            };
+        },
+        closeCsvImport() {
+            this.admin.csvImport.open = false;
+        },
+        handleCsvFile(event) {
+            this.admin.csvImport.file = event?.target?.files?.[0] || null;
+        },
+        async submitCsvImport(dryRun = false) {
+            if (!this.admin.csvImport.test_config_id || !this.admin.csvImport.file) {
+                this.error = "Select a test and CSV file.";
+                return;
+            }
+            this.clearNotices();
+            this.busy = true;
+            try {
+                const form = new FormData();
+                form.append("file", this.admin.csvImport.file);
+                const response = await fetch(
+                    `/webapi/admin/questions/import?test_config_id=${this.admin.csvImport.test_config_id}&dry_run=${dryRun ? "true" : "false"}`,
+                    {
+                        method: "POST",
+                        credentials: "same-origin",
+                        body: form,
+                    },
+                );
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || "CSV import failed.");
+                this.admin.csvImport.result = data;
+                if (!dryRun && !data.errors?.length) {
+                    this.success = `Imported ${data.imported} questions.`;
+                    await this.loadAdmin();
+                }
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        exportQuestionsCsv() {
+            const testId = Number(this.activeAdminTestConfig?.id) || 0;
+            if (!testId) return;
+            window.location.href = `/webapi/admin/questions/export?test_config_id=${testId}`;
+        },
+        downloadCsvTemplate() {
+            window.location.href = "/webapi/admin/questions/import-template";
+        },
+        async setAwardVisibility(value) {
+            this.clearNotices();
+            this.busy = true;
+            try {
+                const user = await this.request("PATCH", "/webapi/profile/award-visibility", {
+                    show_public_awards: Boolean(value),
+                });
+                if (this.profile?.profile?.user) {
+                    this.profile.profile.user.show_public_awards = Boolean(user.show_public_awards);
+                }
+                if (this.me) {
+                    this.me.show_public_awards = Boolean(user.show_public_awards);
+                }
+                this.settings.form.show_public_awards = Boolean(user.show_public_awards);
+                this.success = "Achievement visibility updated.";
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -2214,9 +3625,7 @@ createApp({
                 this.me = session.me || null;
                 this.view = this.pathToView(window.location.pathname);
                 if (this.view === "admin" && !this.isAdmin) this.view = "dashboard";
-                if (this.authenticated) {
-                    await this.loadForCurrentView();
-                }
+                await this.loadForCurrentView();
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -2242,6 +3651,10 @@ createApp({
             await this.loadForCurrentView();
         },
         async loadForCurrentView() {
+            if (this.view === "publicProfile") {
+                await this.loadPublicProfile();
+                return;
+            }
             if (!this.authenticated) return;
             if (this.view === "test") {
                 if (!this.testSession.active && !this.testSession.result && !this.testSession.test) {
@@ -2254,6 +3667,14 @@ createApp({
             }
             if (this.view === "profile") {
                 await this.loadProfile();
+                return;
+            }
+            if (this.view === "settings") {
+                await this.loadAccountSettings();
+                return;
+            }
+            if (this.view === "course") {
+                await this.loadCourseDetail();
                 return;
             }
             if (this.view === "admin" && this.isAdmin) {
@@ -2337,6 +3758,122 @@ createApp({
                 this.busy = false;
             }
         },
+        triggerProfilePictureUpload() {
+            const input = this.$refs.profilePictureInput;
+            if (input) input.click();
+        },
+        async handleProfilePictureUpload(event) {
+            const file = event?.target?.files?.[0] || null;
+            if (!file) return;
+            this.clearNotices();
+            this.settings.profile_picture_uploading = true;
+            this.busy = true;
+            try {
+                const form = new FormData();
+                form.append("file", file);
+                const response = await fetch("/webapi/account/profile-picture", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    body: form,
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || "Profile image upload failed.");
+                this.settings.form.profile_picture_url = data.profile_picture_url || "";
+                this.settings.form.profile_picture_file_name = file.name || "Uploaded image";
+                this.settings.form.profile_public = Boolean(data.profile_public);
+                this.settings.form.show_public_awards = Boolean(data.show_public_awards);
+                if (this.me) {
+                    this.me.profile_picture_url = this.settings.form.profile_picture_url;
+                }
+                if (this.profile?.profile?.user) {
+                    this.profile.profile.user.profile_picture_url = this.settings.form.profile_picture_url;
+                }
+                this.success = "Profile image uploaded.";
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.settings.profile_picture_uploading = false;
+                this.busy = false;
+                if (event?.target) event.target.value = "";
+            }
+        },
+        removeProfilePicture() {
+            this.settings.form.profile_picture_url = "";
+            this.settings.form.profile_picture_file_name = "";
+            const input = this.$refs.profilePictureInput;
+            if (input) input.value = "";
+        },
+        async loadAccountSettings() {
+            this.clearNotices();
+            this.settings.loading = true;
+            this.busy = true;
+            try {
+                const settings = await this.request("GET", "/webapi/account/settings");
+                this.settings.form = {
+                    profile_public: Boolean(settings.profile_public),
+                    profile_picture_url: settings.profile_picture_url || "",
+                    profile_picture_file_name: "",
+                    show_public_awards: Boolean(settings.show_public_awards),
+                };
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.settings.loading = false;
+                this.busy = false;
+            }
+        },
+        async saveAccountSettings() {
+            this.clearNotices();
+            this.settings.saving = true;
+            this.busy = true;
+            try {
+                const settings = await this.request("PATCH", "/webapi/account/settings", {
+                    profile_public: Boolean(this.settings.form.profile_public),
+                    profile_picture_url: String(this.settings.form.profile_picture_url || "").trim(),
+                    show_public_awards: Boolean(this.settings.form.show_public_awards),
+                });
+                this.settings.form = {
+                    profile_public: Boolean(settings.profile_public),
+                    profile_picture_url: settings.profile_picture_url || "",
+                    profile_picture_file_name: this.settings.form.profile_picture_file_name || "",
+                    show_public_awards: Boolean(settings.show_public_awards),
+                };
+                if (this.me) {
+                    this.me.profile_public = this.settings.form.profile_public;
+                    this.me.profile_picture_url = this.settings.form.profile_picture_url;
+                    this.me.show_public_awards = this.settings.form.show_public_awards;
+                }
+                if (this.profile?.profile?.user) {
+                    this.profile.profile.user.profile_public = this.settings.form.profile_public;
+                    this.profile.profile.user.profile_picture_url = this.settings.form.profile_picture_url;
+                    this.profile.profile.user.show_public_awards = this.settings.form.show_public_awards;
+                }
+                this.success = "Account settings saved.";
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.settings.saving = false;
+                this.busy = false;
+            }
+        },
+        async loadPublicProfile() {
+            this.clearNotices();
+            const username = String(this.publicProfile.username || "").trim();
+            if (!username) {
+                this.publicProfile.data = null;
+                this.error = "User profile not found.";
+                return;
+            }
+            this.publicProfile.loading = true;
+            try {
+                this.publicProfile.data = await this.request("GET", `/webapi/public-profile/${encodeURIComponent(username)}`);
+            } catch (error) {
+                this.publicProfile.data = null;
+                this.error = error.message;
+            } finally {
+                this.publicProfile.loading = false;
+            }
+        },
         async postComment(testConfigId) {
             const content = (this.commentDrafts[testConfigId] || "").trim();
             if (!content) {
@@ -2387,6 +3924,10 @@ createApp({
                     position: Number(item.position) || 1,
                 }));
                 this.admin.questions = data.questions || [];
+                this.admin.assignments = data.assignments || [];
+                this.admin.learning_assignments = data.learning_assignments || [];
+                this.admin.groups = data.groups || [];
+                this.admin.courses = data.courses || [];
                 this.admin.test_configs = (data.test_configs || []).map((item) => ({
                     ...item,
                     duration_minutes: Math.max(1, Math.floor(Number(item.duration_seconds || 0) / 60)),
@@ -2394,8 +3935,17 @@ createApp({
                     shuffle_options: Boolean(item.shuffle_options),
                     max_cheat_violations: Number(item.max_cheat_violations) || 3,
                 }));
-                if (!["tests", "users"].includes(this.admin.activeTab)) {
+                if (!["tests", "courses", "users", "analytics", "assignments"].includes(this.admin.activeTab)) {
                     this.admin.activeTab = "tests";
+                }
+                const availableCourseIds = new Set(this.admin.courses.map((item) => Number(item.id)));
+                const keepCourseCreate = this.admin.courseModalOpen && this.admin.courseFormMode === "create";
+                if (!availableCourseIds.has(Number(this.admin.selectedCourseId))) {
+                    this.admin.selectedCourseId = keepCourseCreate ? 0 : (this.admin.courses.length ? this.admin.courses[0].id : 0);
+                }
+                if (this.admin.activeTab === "courses" && !this.admin.courseModalOpen) {
+                    if (this.activeAdminCourse) this.prepareCourseForm(this.activeAdminCourse);
+                    else this.clearCourseEditor();
                 }
                 const availableConfigIds = new Set(this.admin.test_configs.map((item) => item.id));
                 if (!availableConfigIds.has(Number(this.admin.selectedTestConfigId))) {
@@ -2407,6 +3957,7 @@ createApp({
                 }
                 const activeQuestionIds = new Set(this.admin.questions.map((item) => Number(item.id)));
                 this.admin.selectedQuestionIds = this.admin.selectedQuestionIds.filter((item) => activeQuestionIds.has(Number(item)));
+                this.pruneAdminCollapsedSections();
                 if (this.admin.testFormMode === "update") {
                     const fresh = this.admin.test_configs.find((item) => item.id === this.admin.testForm.id);
                     if (fresh) {
@@ -2557,7 +4108,7 @@ createApp({
         document.addEventListener("contextmenu", this.handleBlockedTestAction);
         document.addEventListener("copy", this.handleBlockedTestAction);
         document.addEventListener("paste", this.handleBlockedTestAction);
-        document.addEventListener("keydown", this.handleTestKeydown, true);
+        document.addEventListener("keydown", this.handleGlobalKeydown, true);
         await this.bootstrap();
     },
     beforeUnmount() {
@@ -2568,6 +4119,6 @@ createApp({
         document.removeEventListener("contextmenu", this.handleBlockedTestAction);
         document.removeEventListener("copy", this.handleBlockedTestAction);
         document.removeEventListener("paste", this.handleBlockedTestAction);
-        document.removeEventListener("keydown", this.handleTestKeydown, true);
+        document.removeEventListener("keydown", this.handleGlobalKeydown, true);
     },
 }).mount("#app");

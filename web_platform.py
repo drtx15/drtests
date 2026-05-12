@@ -1,10 +1,11 @@
 import os
 from typing import Any
+from urllib.parse import quote
 
 import requests
 from env_loader import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -16,7 +17,7 @@ load_dotenv()
 API_BASE_URL = os.getenv("PLATFORM_API_URL", "http://127.0.0.1:8000").rstrip("/")
 COOKIE_NAME = "platform_token"
 
-app = FastAPI(title="Testing Platform Web UI (Vue)", version="2.0.0")
+app = FastAPI(title="Learning Platform Web UI (Vue)", version="3.0.0")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
@@ -48,6 +49,12 @@ class AdminUserUpdateIn(BaseModel):
     password: str | None = None
 
 
+class AccountSettingsIn(BaseModel):
+    profile_public: bool | None = None
+    profile_picture_url: str | None = Field(default=None, max_length=500)
+    show_public_awards: bool | None = None
+
+
 class CreditsIn(BaseModel):
     credits_to_add: int = Field(ge=1)
 
@@ -61,6 +68,17 @@ class ConfigUpdateIn(BaseModel):
     shuffle_options: bool = True
     max_cheat_violations: int = Field(default=3, ge=1, le=20)
     is_active: bool = True
+    status: str = "draft"
+    review_show_section_breakdown: bool = True
+    review_show_wrong_answers: bool = True
+    review_show_correct_answers: bool = True
+    review_show_open_answers: bool = True
+    review_show_time_spent: bool = True
+    certificate_enabled: bool = False
+    badge_enabled: bool = False
+    badge_threshold_percent: float = Field(default=90.0, ge=1, le=100)
+    badge_asset: str | None = None
+    assessment_visibility: str = "public"
 
 
 class ConfigCreateIn(BaseModel):
@@ -72,6 +90,17 @@ class ConfigCreateIn(BaseModel):
     shuffle_options: bool = True
     max_cheat_violations: int = Field(default=3, ge=1, le=20)
     is_active: bool = True
+    status: str = "draft"
+    review_show_section_breakdown: bool = True
+    review_show_wrong_answers: bool = True
+    review_show_correct_answers: bool = True
+    review_show_open_answers: bool = True
+    review_show_time_spent: bool = True
+    certificate_enabled: bool = False
+    badge_enabled: bool = False
+    badge_threshold_percent: float = Field(default=90.0, ge=1, le=100)
+    badge_asset: str | None = None
+    assessment_visibility: str = "public"
 
 
 class QuestionCreateIn(BaseModel):
@@ -124,10 +153,90 @@ class TestBuilderIn(BaseModel):
 
 class SubmitAttemptIn(BaseModel):
     answers: dict[int, int | list[int] | str]
+    time_spent_seconds: dict[int, int] = Field(default_factory=dict)
 
 
 class CheatViolationIn(BaseModel):
     reason: str = Field(default="focus_lost", max_length=120)
+
+
+class AssignmentIn(BaseModel):
+    test_config_id: int
+    title: str = Field(min_length=1)
+    deadline_at: str | None = None
+    attempts_allowed: int = Field(default=1, ge=1, le=100)
+    required: bool = True
+    pass_required: bool = True
+    consume_credits: bool = False
+    is_active: bool = True
+    user_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
+
+
+class GroupIn(BaseModel):
+    name: str = Field(min_length=1)
+    description: str = ""
+    user_ids: list[int] = Field(default_factory=list)
+
+
+class CourseIn(BaseModel):
+    title: str = Field(min_length=1, max_length=220)
+    summary: str = ""
+    visibility: str = "private"
+    cover_url: str | None = None
+    xp_reward: int = Field(default=100, ge=0)
+    completion_badge_enabled: bool = True
+    strict_media: bool = True
+    max_media_violations: int = Field(default=3, ge=0, le=20)
+    status: str | None = None
+
+
+class CourseChapterIn(BaseModel):
+    title: str = Field(min_length=1, max_length=220)
+    position: int | None = None
+
+
+class CourseSectionIn(BaseModel):
+    title: str = Field(min_length=1, max_length=220)
+    position: int | None = None
+
+
+class CourseBlockIn(BaseModel):
+    section_id: int | None = None
+    title: str = Field(min_length=1, max_length=220)
+    block_type: str = "rich_text"
+    position: int | None = None
+    required: bool = True
+    content: dict[str, Any] = Field(default_factory=dict)
+    asset_id: int | None = None
+    external_url: str | None = None
+    test_config_id: int | None = None
+    gate_type: str = "none"
+    completion_threshold_percent: int = Field(default=95, ge=1, le=100)
+    max_media_violations: int = Field(default=3, ge=0, le=20)
+    xp_reward: int = Field(default=10, ge=0)
+
+
+class CourseBlockProgressIn(BaseModel):
+    progress_percent: float = Field(default=0, ge=0, le=100)
+    media_position_seconds: int = Field(default=0, ge=0)
+    media_duration_seconds: int = Field(default=0, ge=0)
+    completed: bool = False
+    violation_reason: str | None = None
+
+
+class LearningAssignmentIn(BaseModel):
+    target_type: str = "course"
+    course_id: int | None = None
+    test_config_id: int | None = None
+    title: str = Field(min_length=1)
+    deadline_at: str | None = None
+    required: bool = True
+    pass_required: bool = True
+    consume_credits: bool = False
+    is_active: bool = True
+    user_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
 
 
 def get_token(request: Request) -> str | None:
@@ -191,10 +300,16 @@ def require_admin(request: Request):
 
 
 def render_vue_app(request: Request):
+    static_paths = ["static/vue-app.js", "static/vue-style.css", "templates/vue_index.html"]
+    static_version = "dev"
+    try:
+        static_version = str(int(max(os.path.getmtime(path) for path in static_paths)))
+    except OSError:
+        pass
     return templates.TemplateResponse(
         request=request,
         name="vue_index.html",
-        context={"api_base_url": API_BASE_URL},
+        context={"api_base_url": API_BASE_URL, "static_version": static_version},
     )
 
 
@@ -213,8 +328,24 @@ def profile_page(request: Request):
     return render_vue_app(request)
 
 
+@app.get("/profile/settings", response_class=HTMLResponse)
+@app.get("/profile/settings/", response_class=HTMLResponse)
+def profile_settings_page(request: Request):
+    return render_vue_app(request)
+
+
+@app.get("/profile/{username}", response_class=HTMLResponse)
+def public_profile_page(request: Request, username: str):
+    return render_vue_app(request)
+
+
 @app.get("/test", response_class=HTMLResponse)
 def test_page(request: Request):
+    return render_vue_app(request)
+
+
+@app.get("/courses/{course_id}", response_class=HTMLResponse)
+def course_page(request: Request, course_id: int):
     return render_vue_app(request)
 
 
@@ -297,6 +428,70 @@ def webapi_profile(request: Request):
     return {"profile": profile, "my_results": my_results}
 
 
+@app.get("/webapi/account/settings")
+def webapi_account_settings(request: Request):
+    token = require_token(request)
+    return api_request(token, "GET", "/account/settings")
+
+
+@app.patch("/webapi/account/settings")
+def webapi_update_account_settings(request: Request, payload: AccountSettingsIn):
+    token = require_token(request)
+    return api_request(token, "PATCH", "/account/settings", json=payload.model_dump(exclude_unset=True))
+
+
+@app.post("/webapi/account/profile-picture")
+async def webapi_upload_profile_picture(request: Request, file: UploadFile = File(...)):
+    token = require_token(request)
+    content = await file.read()
+    response = requests.post(
+        f"{API_BASE_URL}/account/profile-picture",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": (file.filename or "profile-image", content, file.content_type or "application/octet-stream")},
+        timeout=30,
+    )
+    if response.ok:
+        return response.json()
+    detail = f"{response.status_code} error"
+    try:
+        detail = response.json().get("detail", detail)
+    except Exception:
+        if response.text:
+            detail = response.text
+    raise HTTPException(status_code=response.status_code, detail=detail)
+
+
+@app.get("/webapi/public-profile/{username}")
+def webapi_public_profile(username: str):
+    clean_username = username.strip()
+    if not clean_username:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return api_request(None, "GET", f"/profiles/{quote(clean_username, safe='')}", auth=False)
+
+
+@app.patch("/webapi/profile/award-visibility")
+def webapi_profile_award_visibility(request: Request, payload: dict[str, bool]):
+    token = require_token(request)
+    return api_request(token, "PATCH", "/profile/award-visibility", json=payload)
+
+
+@app.get("/webapi/awards/{award_id}/certificate.pdf")
+def webapi_award_certificate(request: Request, award_id: int):
+    token = require_token(request)
+    response = requests.get(
+        f"{API_BASE_URL}/awards/{award_id}/certificate.pdf",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=60,
+    )
+    if not response.ok:
+        raise HTTPException(status_code=response.status_code, detail=response.text)
+    return Response(
+        content=response.content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="certificate_{award_id}.pdf"'},
+    )
+
+
 @app.post("/webapi/community/comments/{test_config_id}")
 def webapi_comment(request: Request, test_config_id: int, payload: dict[str, Any]):
     token = require_token(request)
@@ -313,9 +508,10 @@ def webapi_test_results(request: Request, test_config_id: int):
 
 
 @app.post("/webapi/tests/start/{test_config_id}")
-def webapi_test_start(request: Request, test_config_id: int):
+def webapi_test_start(request: Request, test_config_id: int, assignment_id: int | None = None):
     token = require_token(request)
-    return api_request(token, "POST", f"/tests/start/{test_config_id}")
+    suffix = f"?assignment_id={assignment_id}" if assignment_id is not None else ""
+    return api_request(token, "POST", f"/tests/start/{test_config_id}{suffix}")
 
 
 @app.post("/webapi/tests/submit/{attempt_id}")
@@ -347,12 +543,86 @@ def webapi_admin_overview(request: Request):
     token, _ = require_admin(request)
     users = api_request(token, "GET", "/admin/users")
     test_configs = api_request(token, "GET", "/admin/test-configs")
+    courses = api_request(token, "GET", "/admin/courses")
     sections = api_request(token, "GET", "/admin/test-sections")
+    assignments = api_request(token, "GET", "/admin/assignments")
+    learning_assignments = api_request(token, "GET", "/admin/learning-assignments")
+    groups = api_request(token, "GET", "/admin/groups")
     try:
         questions = api_request(token, "GET", "/admin/questions")
     except HTTPException:
         questions = []
-    return {"users": users, "test_configs": test_configs, "sections": sections, "questions": questions}
+    return {
+        "users": users,
+        "test_configs": test_configs,
+        "courses": courses,
+        "sections": sections,
+        "questions": questions,
+        "assignments": assignments,
+        "learning_assignments": learning_assignments,
+        "groups": groups,
+    }
+
+
+@app.get("/webapi/admin/question-analytics")
+def webapi_admin_question_analytics(request: Request, test_config_id: int | None = None):
+    token, _ = require_admin(request)
+    suffix = f"?test_config_id={test_config_id}" if test_config_id else ""
+    return api_request(token, "GET", f"/admin/question-analytics{suffix}")
+
+
+@app.post("/webapi/admin/test-configs/{test_config_id}/publish")
+def webapi_admin_publish_config(request: Request, test_config_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/test-configs/{test_config_id}/publish")
+
+
+@app.get("/webapi/attempts/{attempt_id}/review")
+def webapi_attempt_review(request: Request, attempt_id: int):
+    token = require_token(request)
+    return api_request(token, "GET", f"/attempts/{attempt_id}/review")
+
+
+@app.get("/webapi/assignments")
+def webapi_my_assignments(request: Request):
+    token = require_token(request)
+    return api_request(token, "GET", "/assignments/mine")
+
+
+@app.get("/webapi/courses/catalog")
+def webapi_courses_catalog(request: Request):
+    token = require_token(request)
+    return api_request(token, "GET", "/courses/catalog")
+
+
+@app.get("/webapi/courses/{course_id}")
+def webapi_course_detail(request: Request, course_id: int):
+    token = require_token(request)
+    return api_request(token, "GET", f"/courses/{course_id}")
+
+
+@app.post("/webapi/courses/{course_id}/start")
+def webapi_course_start(request: Request, course_id: int):
+    token = require_token(request)
+    return api_request(token, "POST", f"/courses/{course_id}/start")
+
+
+@app.post("/webapi/courses/{course_id}/blocks/{block_id}/progress")
+def webapi_course_block_progress(request: Request, course_id: int, block_id: int, payload: CourseBlockProgressIn):
+    token = require_token(request)
+    return api_request(token, "POST", f"/courses/{course_id}/blocks/{block_id}/progress", json=payload.model_dump())
+
+
+@app.post("/webapi/courses/{course_id}/assessment-blocks/{block_id}/start")
+def webapi_course_assessment_start(request: Request, course_id: int, block_id: int):
+    token = require_token(request)
+    return api_request(token, "POST", f"/courses/{course_id}/assessment-blocks/{block_id}/start")
+
+
+@app.get("/webapi/learning/leaderboard")
+def webapi_learning_leaderboard(request: Request):
+    token = require_token(request)
+    return api_request(token, "GET", "/learning/leaderboard")
 
 
 @app.get("/webapi/admin/users/{user_id}/stats")
@@ -406,6 +676,17 @@ def webapi_admin_create_config(request: Request, payload: ConfigCreateIn):
             "shuffle_options": payload.shuffle_options,
             "max_cheat_violations": payload.max_cheat_violations,
             "is_active": payload.is_active,
+            "status": payload.status,
+            "review_show_section_breakdown": payload.review_show_section_breakdown,
+            "review_show_wrong_answers": payload.review_show_wrong_answers,
+            "review_show_correct_answers": payload.review_show_correct_answers,
+            "review_show_open_answers": payload.review_show_open_answers,
+            "review_show_time_spent": payload.review_show_time_spent,
+            "certificate_enabled": payload.certificate_enabled,
+            "badge_enabled": payload.badge_enabled,
+            "badge_threshold_percent": payload.badge_threshold_percent,
+            "badge_asset": payload.badge_asset,
+            "assessment_visibility": payload.assessment_visibility,
         },
     )
 
@@ -426,6 +707,17 @@ def webapi_admin_update_config(request: Request, test_config_id: int, payload: C
             "shuffle_options": payload.shuffle_options,
             "max_cheat_violations": payload.max_cheat_violations,
             "is_active": payload.is_active,
+            "status": payload.status,
+            "review_show_section_breakdown": payload.review_show_section_breakdown,
+            "review_show_wrong_answers": payload.review_show_wrong_answers,
+            "review_show_correct_answers": payload.review_show_correct_answers,
+            "review_show_open_answers": payload.review_show_open_answers,
+            "review_show_time_spent": payload.review_show_time_spent,
+            "certificate_enabled": payload.certificate_enabled,
+            "badge_enabled": payload.badge_enabled,
+            "badge_threshold_percent": payload.badge_threshold_percent,
+            "badge_asset": payload.badge_asset,
+            "assessment_visibility": payload.assessment_visibility,
         },
     )
 
@@ -434,6 +726,67 @@ def webapi_admin_update_config(request: Request, test_config_id: int, payload: C
 def webapi_admin_delete_config(request: Request, test_config_id: int):
     token, _ = require_admin(request)
     return api_request(token, "DELETE", f"/admin/test-configs/{test_config_id}")
+
+
+@app.get("/webapi/admin/questions/import-template")
+def webapi_admin_question_import_template(request: Request):
+    token, _ = require_admin(request)
+    response = requests.get(
+        f"{API_BASE_URL}/admin/questions/import-template",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=25,
+    )
+    if not response.ok:
+        raise HTTPException(status_code=response.status_code, detail=response.text)
+    return Response(
+        content=response.content,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="question_import_template.csv"'},
+    )
+
+
+@app.get("/webapi/admin/questions/export")
+def webapi_admin_questions_export(request: Request, test_config_id: int):
+    token, _ = require_admin(request)
+    response = requests.get(
+        f"{API_BASE_URL}/admin/questions/export",
+        headers={"Authorization": f"Bearer {token}"},
+        params={"test_config_id": test_config_id},
+        timeout=25,
+    )
+    if not response.ok:
+        raise HTTPException(status_code=response.status_code, detail=response.text)
+    return Response(
+        content=response.content,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="test_{test_config_id}_questions.csv"'},
+    )
+
+
+@app.post("/webapi/admin/questions/import")
+async def webapi_admin_questions_import(
+    request: Request,
+    test_config_id: int,
+    file: UploadFile = File(...),
+    dry_run: bool = False,
+):
+    token, _ = require_admin(request)
+    contents = await file.read()
+    response = requests.post(
+        f"{API_BASE_URL}/admin/questions/import",
+        headers={"Authorization": f"Bearer {token}"},
+        params={"test_config_id": test_config_id, "dry_run": str(dry_run).lower()},
+        files={"file": (file.filename or "questions.csv", contents, file.content_type or "text/csv")},
+        timeout=60,
+    )
+    if response.ok:
+        return response.json()
+    detail = response.text
+    try:
+        detail = response.json().get("detail", detail)
+    except Exception:
+        pass
+    raise HTTPException(status_code=response.status_code, detail=detail)
 
 
 @app.post("/webapi/admin/test-configs/{test_config_id}/sections")
@@ -472,6 +825,144 @@ def webapi_admin_update_section(request: Request, section_id: int, payload: Sect
 def webapi_admin_delete_section(request: Request, section_id: int):
     token, _ = require_admin(request)
     return api_request(token, "DELETE", f"/admin/test-sections/{section_id}")
+
+
+@app.post("/webapi/admin/groups")
+def webapi_admin_save_group(request: Request, payload: GroupIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", "/admin/groups", json=payload.model_dump())
+
+
+@app.post("/webapi/admin/assets/upload")
+async def webapi_admin_upload_asset(request: Request, file: UploadFile = File(...)):
+    token, _ = require_admin(request)
+    contents = await file.read()
+    try:
+        response = requests.post(
+            f"{API_BASE_URL}/admin/assets/upload",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": (file.filename or "learning-asset", contents, file.content_type or "application/octet-stream")},
+            timeout=120,
+        )
+    except requests.RequestException as error:
+        raise HTTPException(status_code=503, detail=f"Network error: {error}") from error
+    if response.ok:
+        return response.json()
+    try:
+        detail = response.json().get("detail", response.text)
+    except Exception:
+        detail = response.text or "Asset upload failed."
+    raise HTTPException(status_code=response.status_code, detail=detail)
+
+
+@app.get("/webapi/admin/courses")
+def webapi_admin_list_courses(request: Request):
+    token, _ = require_admin(request)
+    return api_request(token, "GET", "/admin/courses")
+
+
+@app.post("/webapi/admin/courses")
+def webapi_admin_create_course(request: Request, payload: CourseIn):
+    token, _ = require_admin(request)
+    data = payload.model_dump(exclude_none=True)
+    data.pop("status", None)
+    return api_request(token, "POST", "/admin/courses", json=data)
+
+
+@app.patch("/webapi/admin/courses/{course_id}")
+def webapi_admin_update_course(request: Request, course_id: int, payload: CourseIn):
+    token, _ = require_admin(request)
+    return api_request(token, "PATCH", f"/admin/courses/{course_id}", json=payload.model_dump(exclude_none=True))
+
+
+@app.post("/webapi/admin/courses/{course_id}/publish")
+def webapi_admin_publish_course(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/courses/{course_id}/publish")
+
+
+@app.delete("/webapi/admin/courses/{course_id}")
+def webapi_admin_delete_course(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "DELETE", f"/admin/courses/{course_id}")
+
+
+@app.post("/webapi/admin/courses/{course_id}/chapters")
+def webapi_admin_create_course_chapter(request: Request, course_id: int, payload: CourseChapterIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/courses/{course_id}/chapters", json=payload.model_dump(exclude_none=True))
+
+
+@app.patch("/webapi/admin/course-chapters/{chapter_id}")
+def webapi_admin_update_course_chapter(request: Request, chapter_id: int, payload: CourseChapterIn):
+    token, _ = require_admin(request)
+    return api_request(token, "PATCH", f"/admin/course-chapters/{chapter_id}", json=payload.model_dump(exclude_none=True))
+
+
+@app.post("/webapi/admin/course-chapters/{chapter_id}/sections")
+def webapi_admin_create_course_section(request: Request, chapter_id: int, payload: CourseSectionIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/course-chapters/{chapter_id}/sections", json=payload.model_dump(exclude_none=True))
+
+
+@app.patch("/webapi/admin/course-sections/{section_id}")
+def webapi_admin_update_course_section(request: Request, section_id: int, payload: CourseSectionIn):
+    token, _ = require_admin(request)
+    return api_request(token, "PATCH", f"/admin/course-sections/{section_id}", json=payload.model_dump(exclude_none=True))
+
+
+@app.post("/webapi/admin/course-sections/{section_id}/blocks")
+def webapi_admin_create_course_block(request: Request, section_id: int, payload: CourseBlockIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/course-sections/{section_id}/blocks", json=payload.model_dump(exclude_none=True))
+
+
+@app.patch("/webapi/admin/course-blocks/{block_id}")
+def webapi_admin_update_course_block(request: Request, block_id: int, payload: CourseBlockIn):
+    token, _ = require_admin(request)
+    return api_request(token, "PATCH", f"/admin/course-blocks/{block_id}", json=payload.model_dump(exclude_none=True))
+
+
+@app.delete("/webapi/admin/course-blocks/{block_id}")
+def webapi_admin_delete_course_block(request: Request, block_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "DELETE", f"/admin/course-blocks/{block_id}")
+
+
+@app.post("/webapi/admin/learning-assignments")
+def webapi_admin_create_learning_assignment(request: Request, payload: LearningAssignmentIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", "/admin/learning-assignments", json=payload.model_dump())
+
+
+@app.patch("/webapi/admin/learning-assignments/{assignment_id}")
+def webapi_admin_update_learning_assignment(request: Request, assignment_id: int, payload: LearningAssignmentIn):
+    token, _ = require_admin(request)
+    return api_request(token, "PATCH", f"/admin/learning-assignments/{assignment_id}", json=payload.model_dump())
+
+
+@app.delete("/webapi/admin/learning-assignments/{assignment_id}")
+def webapi_admin_delete_learning_assignment(request: Request, assignment_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "DELETE", f"/admin/learning-assignments/{assignment_id}")
+
+
+@app.post("/webapi/admin/assignments")
+def webapi_admin_create_assignment(request: Request, payload: AssignmentIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", "/admin/assignments", json=payload.model_dump())
+
+
+@app.patch("/webapi/admin/assignments/{assignment_id}")
+def webapi_admin_update_assignment(request: Request, assignment_id: int, payload: AssignmentIn):
+    token, _ = require_admin(request)
+    return api_request(token, "PATCH", f"/admin/assignments/{assignment_id}", json=payload.model_dump())
+
+
+@app.delete("/webapi/admin/assignments/{assignment_id}")
+def webapi_admin_delete_assignment(request: Request, assignment_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "DELETE", f"/admin/assignments/{assignment_id}")
 
 
 @app.post("/webapi/admin/questions")
@@ -553,7 +1044,8 @@ def webapi_admin_test_builder(request: Request, payload: TestBuilderIn):
             "questions_per_attempt": 0,
             "shuffle_options": True,
             "max_cheat_violations": 3,
-            "is_active": True,
+            "is_active": False,
+            "status": "draft",
         },
     )
     configs = api_request(token, "GET", "/admin/test-configs")
@@ -583,4 +1075,5 @@ def webapi_admin_test_builder(request: Request, payload: TestBuilderIn):
             "accepted_answers": [],
         },
     )
+    api_request(token, "POST", f"/admin/test-configs/{int(match['id'])}/publish")
     return {"ok": True, "config": match, "question": question}

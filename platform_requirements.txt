@@ -8,3 +8,8 @@ python-multipart
 psycopg[binary]
 requests
 jinja2
+alembic
+pytest
+weasyprint
+httpx
+minio

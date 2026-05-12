@@ -23,9 +23,10 @@ if (-not $SkipInstall) {
 }
 
 if (-not $SkipDocker) {
-    docker compose up -d postgres adminer
+    docker compose up -d postgres adminer minio
     Write-Host "PostgreSQL: localhost:5432"
     Write-Host "Adminer:    http://127.0.0.1:8081"
+    Write-Host "MinIO:      http://127.0.0.1:9001"
 }
 
 Write-Host ""

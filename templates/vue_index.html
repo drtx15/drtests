@@ -115,7 +115,7 @@
             </div>
         </div>
 
-        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'admin-catalog-collapsed': view==='admin' && isAdmin && admin.catalogCollapsed, 'dashboard-main': authenticated && view==='dashboard', 'profile-main': view==='profile' || view==='settings' || view==='publicProfile', 'test-main': authenticated && (view==='test' || view==='course'), 'active-test-main': authenticated && view==='test' }]">
+        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'admin-catalog-collapsed': view==='admin' && isAdmin && admin.catalogCollapsed, 'dashboard-main': authenticated && view==='dashboard', 'profile-main': view==='profile' || view==='settings' || view==='publicProfile', 'profile-fixed-main': view==='profile', 'profile-scroll-main': view==='settings' || view==='publicProfile', 'test-main': authenticated && (view==='test' || view==='course'), 'active-test-main': authenticated && view==='test' }]">
             <div v-if="booting" class="state-card">Loading...</div>
 
             <section v-else-if="!authenticated && view !== 'publicProfile'" class="auth-wrap">
@@ -809,6 +809,8 @@
                                             ? isMultipleAnswerSelected(testCurrentQuestion, optionIndex)
                                             : isSingleAnswerSelected(testCurrentQuestion, optionIndex)
                                     }]"
+                                    :data-question-id="testCurrentQuestion.id"
+                                    :data-option-index="optionIndex"
                                 >
                                     <input
                                         v-if="isMultipleQuestion(testCurrentQuestion)"
@@ -1225,6 +1227,58 @@
                                 <i class="bi bi-box-arrow-up-right icon" aria-hidden="true"></i>
                                 <span>View Public Profile</span>
                             </button>
+                            <aside :class="['settings-mini-preview', `motion-${settings.form.public_profile_animation_style || 'none'}`]" :style="settingsPreviewThemeStyle">
+                                <div class="settings-mini-preview-bg" :style="settingsPreviewPageBackgroundStyle"></div>
+                                <div v-if="settings.form.public_profile_show_banner" class="settings-mini-preview-cover" :style="settingsPreviewCoverStyle"></div>
+                                <div :class="['settings-mini-preview-body', { 'no-cover': !settings.form.public_profile_show_banner }]">
+                                    <div :class="['settings-mini-preview-identity', { 'without-avatar': !settings.form.public_profile_show_avatar }]">
+                                        <div
+                                            v-if="settings.form.public_profile_show_avatar"
+                                            :class="['settings-mini-avatar', `avatar-${settings.form.public_profile_avatar_shape || 'circle'}`]"
+                                            :style="avatarStyle(me?.username, settings.form.profile_picture_url)"
+                                            aria-hidden="true"
+                                        >
+                                            {{ settings.form.profile_picture_url ? '' : userInitials(me?.username) }}
+                                        </div>
+                                        <div>
+                                            <strong>{{ me?.username || 'Profile' }}</strong>
+                                            <span>{{ settings.form.public_profile_headline || 'Public assessment profile' }}</span>
+                                        </div>
+                                    </div>
+                                    <div class="settings-mini-score">
+                                        <strong>{{ Number(profileStats.successRate || 0).toFixed(0) }}%</strong>
+                                        <span></span>
+                                    </div>
+                                    <div class="settings-mini-bars" aria-hidden="true">
+                                        <span></span>
+                                        <span></span>
+                                        <span></span>
+                                    </div>
+                                    <div class="settings-mini-section-board" data-sortable-kind="profile-preview-sections" aria-label="Drag public profile sections">
+                                        <div
+                                            v-for="(item, index) in settingsPreviewSectionCards"
+                                            :key="item.key"
+                                            :class="['settings-mini-section-card', `section-${item.key}`, { 'is-disabled': !item.visible }]"
+                                            :data-section-key="item.key"
+                                        >
+                                            <span class="settings-mini-drag-handle" :title="`Drag ${item.label}`" aria-hidden="true">
+                                                <i class="bi bi-grip-vertical"></i>
+                                            </span>
+                                            <span class="settings-mini-section-icon" aria-hidden="true">
+                                                <i :class="['bi', item.icon]"></i>
+                                            </span>
+                                            <span class="settings-mini-section-copy">
+                                                <strong>{{ item.label }}</strong>
+                                                <em>{{ item.metric }} {{ item.caption }}</em>
+                                            </span>
+                                            <label class="settings-mini-card-switch" :title="item.visible ? `Hide ${item.label}` : `Show ${item.label}`">
+                                                <input v-model="settings.form[item.flag]" type="checkbox" :aria-label="item.visible ? `Hide ${item.label}` : `Show ${item.label}`">
+                                                <span aria-hidden="true"></span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </aside>
                         </aside>
 
                         <form class="settings-surface" @submit.prevent="saveAccountSettings">
@@ -1266,10 +1320,187 @@
                                         </button>
                                     </div>
                                 </div>
+                                <div class="settings-cosmetic-grid">
+                                    <label class="admin-field full-field">
+                                        <span>Public Headline</span>
+                                        <input v-model.trim="settings.form.public_profile_headline" maxlength="160" placeholder="Assessment focus or role">
+                                    </label>
+                                    <div class="settings-appearance-controls full-field">
+                                            <div class="settings-subhead">
+                                                <span>Theme</span>
+                                                <button class="btn secondary small" type="button" @click="resetPublicProfileColors" :disabled="busy">Set to Default</button>
+                                            </div>
+                                            <div class="settings-color-list">
+                                                <label v-for="item in settingsPrimaryColorControls" :key="item.field" class="settings-color-row">
+                                                    <span>{{ item.label }}</span>
+                                                    <input v-model="settings.form[item.field]" type="color" :aria-label="item.label">
+                                                    <em>{{ settings.form[item.field] }}</em>
+                                                </label>
+                                            </div>
+                                            <details class="settings-disclosure settings-appearance-disclosure">
+                                                <summary>
+                                                    <span>Advanced colors</span>
+                                                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                                </summary>
+                                                <div class="settings-color-list compact">
+                                                    <label v-for="item in settingsAdvancedColorControls" :key="item.field" class="settings-color-row">
+                                                        <span>{{ item.label }}</span>
+                                                        <input v-model="settings.form[item.field]" type="color" :aria-label="item.label">
+                                                        <em>{{ settings.form[item.field] }}</em>
+                                                    </label>
+                                                </div>
+                                            </details>
+                                            <div class="settings-subhead">
+                                                <span>Layout</span>
+                                                <button class="btn secondary small" type="button" @click="resetPublicProfileCosmetics" :disabled="busy">Set to Default</button>
+                                            </div>
+                                            <div class="settings-inline-controls">
+                                                <label class="admin-field">
+                                                    <span>Block animation</span>
+                                                    <select v-model="settings.form.public_profile_animation_style">
+                                                        <option v-for="item in settingsAnimationOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                                                    </select>
+                                                </label>
+                                                <label class="admin-field">
+                                                    <span>Avatar shape</span>
+                                                    <select v-model="settings.form.public_profile_avatar_shape">
+                                                        <option value="circle">Circle</option>
+                                                        <option value="rounded">Rounded</option>
+                                                        <option value="square">Square</option>
+                                                    </select>
+                                                </label>
+                                            </div>
+                                            <div class="settings-control-list settings-primary-layout-controls">
+                                                <label v-for="item in settingsPrimaryLayoutControls" :key="item.field" class="admin-field settings-range-field">
+                                                    <span>{{ item.label }} <em>{{ settings.form[item.field] }}{{ item.suffix }}</em></span>
+                                                    <input v-model.number="settings.form[item.field]" type="range" :min="item.min" :max="item.max">
+                                                </label>
+                                            </div>
+                                            <details class="settings-disclosure settings-appearance-disclosure">
+                                                <summary>
+                                                    <span>Surface tuning</span>
+                                                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                                </summary>
+                                                <div class="settings-control-list">
+                                                    <label v-for="item in settingsAdvancedLayoutControls" :key="item.field" class="admin-field settings-range-field">
+                                                        <span>{{ item.label }} <em>{{ settings.form[item.field] }}{{ item.suffix }}</em></span>
+                                                        <input v-model.number="settings.form[item.field]" type="range" :min="item.min" :max="item.max">
+                                                    </label>
+                                                </div>
+                                            </details>
+                                    </div>
+                                    <div class="profile-picture-field full-field">
+                                        <span class="settings-field-label">Banner Image</span>
+                                        <input
+                                            ref="profileBackgroundInput"
+                                            class="visually-hidden-file"
+                                            type="file"
+                                            accept="image/png,image/jpeg,image/webp"
+                                            @change="handleProfileBackgroundUpload"
+                                        >
+                                        <div class="profile-picture-upload-control">
+                                            <button class="btn secondary" type="button" @click="triggerProfileBackgroundUpload" :disabled="busy || settings.profile_background_uploading">
+                                                <i class="bi bi-image icon" aria-hidden="true"></i>
+                                                <span>Upload Banner</span>
+                                            </button>
+                                            <span>
+                                                {{ settings.form.public_profile_background_file_name || (settings.form.public_profile_background_url ? 'Uploaded banner' : 'No banner selected') }}
+                                            </span>
+                                            <button
+                                                v-if="settings.form.public_profile_background_url"
+                                                class="btn secondary small"
+                                                type="button"
+                                                @click="removeProfileBackground"
+                                                :disabled="busy || settings.profile_background_uploading"
+                                            >
+                                                Remove
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="profile-picture-field full-field">
+                                        <span class="settings-field-label">Profile Background Image</span>
+                                        <input
+                                            ref="profilePageBackgroundInput"
+                                            class="visually-hidden-file"
+                                            type="file"
+                                            accept="image/png,image/jpeg,image/webp"
+                                            @change="handleProfilePageBackgroundUpload"
+                                        >
+                                        <div class="profile-picture-upload-control">
+                                            <button class="btn secondary" type="button" @click="triggerProfilePageBackgroundUpload" :disabled="busy || settings.profile_page_background_uploading">
+                                                <i class="bi bi-image-fill icon" aria-hidden="true"></i>
+                                                <span>Upload Background</span>
+                                            </button>
+                                            <span>
+                                                {{ settings.form.public_profile_page_background_file_name || (settings.form.public_profile_page_background_url ? 'Uploaded profile background' : 'No profile background selected') }}
+                                            </span>
+                                            <button
+                                                v-if="settings.form.public_profile_page_background_url"
+                                                class="btn secondary small"
+                                                type="button"
+                                                @click="removeProfilePageBackground"
+                                                :disabled="busy || settings.profile_page_background_uploading"
+                                            >
+                                                Remove
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <label class="admin-field full-field">
+                                        <span>Public Bio</span>
+                                        <textarea v-model.trim="settings.form.public_profile_bio" maxlength="700" rows="3" placeholder="Short public profile summary"></textarea>
+                                    </label>
+                                </div>
                             </section>
 
                             <section class="settings-band">
-                                <h2>Achievements</h2>
+                                <h2>Public Sections</h2>
+                                <div class="settings-toggle-grid">
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_avatar" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Avatar</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_banner" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Banner</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_bio" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Bio</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_stats" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Score infographics</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_topics" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Topic map</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_recent" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Recent attempts</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_weekly" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Weekly activity</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_role" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Role</strong></span>
+                                    </label>
+                                    <label class="settings-toggle">
+                                        <input v-model="settings.form.public_profile_show_email" type="checkbox">
+                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                        <span class="toggle-copy"><strong>Email</strong></span>
+                                    </label>
+                                </div>
                                 <label class="settings-toggle">
                                     <input v-model="settings.form.show_public_awards" type="checkbox">
                                     <span class="toggle-track" aria-hidden="true"><span></span></span>
@@ -1290,7 +1521,13 @@
                     </div>
                 </section>
 
-                <section v-else-if="view==='publicProfile'" class="public-profile-page">
+                <section v-else-if="view==='publicProfile'" class="public-profile-page" :style="publicProfileThemeStyle">
+                    <div
+                        v-if="publicProfileStats.profilePublic && (publicProfileStats.pageBackgroundUrl || publicProfileStats.pageBackgroundColor)"
+                        class="public-page-background"
+                        :style="publicProfilePageBackgroundStyle"
+                        aria-hidden="true"
+                    ></div>
                     <div v-if="!authenticated" class="public-profile-topbar">
                         <div class="brand">
                             <span class="brand-mark" aria-hidden="true">
@@ -1314,15 +1551,21 @@
                     </div>
 
                     <div v-if="publicProfile.loading" class="state-card">Loading profile...</div>
-                    <article v-else-if="publicProfile.data" class="public-profile-shell">
-                        <div class="public-profile-identity">
-                            <div class="avatar public-profile-avatar" :style="avatarStyle(publicProfileStats.username, publicProfileStats.profilePictureUrl)" aria-hidden="true">
+                    <article v-else-if="publicProfile.data" :class="['public-profile-shell', `avatar-${publicProfileStats.avatarShape || 'circle'}`, `motion-${publicProfileStats.animationStyle || 'none'}`]">
+                        <div v-if="publicProfileStats.profilePublic && publicProfileStats.showBanner && publicProfileStats.backgroundUrl" class="public-profile-cover" :style="publicProfileCoverStyle"></div>
+                        <div :class="['public-profile-identity', { 'without-avatar': !publicProfileStats.showAvatar }]">
+                            <div v-if="publicProfileStats.showAvatar" class="avatar public-profile-avatar" :style="avatarStyle(publicProfileStats.username, publicProfileStats.profilePictureUrl)" aria-hidden="true">
                                 {{ publicProfileStats.profilePictureUrl ? '' : userInitials(publicProfileStats.username) }}
                             </div>
                             <div>
                                 <h1>{{ publicProfileStats.username }}</h1>
                                 <p v-if="!publicProfileStats.profilePublic">{{ publicProfileStats.message || 'User profile is private.' }}</p>
-                                <p v-else>Public assessment profile</p>
+                                <p v-else>{{ publicProfileStats.headline || 'Public assessment profile' }}</p>
+                                <div v-if="publicProfileStats.profilePublic && (publicProfileStats.showRole || publicProfileStats.showEmail)" class="public-profile-meta-row">
+                                    <span v-if="publicProfileStats.showRole && publicProfileStats.role">{{ roleLabel(publicProfileStats.role) }}</span>
+                                    <span v-if="publicProfileStats.showEmail && publicProfileStats.email">{{ publicProfileStats.email }}</span>
+                                </div>
+                                <p v-if="publicProfileStats.profilePublic && publicProfileStats.showBio && publicProfileStats.bio" class="public-profile-bio">{{ publicProfileStats.bio }}</p>
                             </div>
                             <button
                                 v-if="authenticated && me?.username === publicProfileStats.username"
@@ -1335,42 +1578,135 @@
                         </div>
 
                         <template v-if="publicProfileStats.profilePublic">
-                            <div class="public-profile-stats">
-                                <div>
-                                    <span>Completed</span>
-                                    <strong>{{ publicProfileStats.testsDone }}</strong>
-                                </div>
-                                <div>
-                                    <span>Passed</span>
-                                    <strong>{{ publicProfileStats.passed }}</strong>
-                                </div>
-                                <div>
-                                    <span>Failed</span>
-                                    <strong>{{ publicProfileStats.failed }}</strong>
-                                </div>
-                                <div>
-                                    <span>Pass Rate</span>
-                                    <strong>{{ Number(publicProfileStats.successRate).toFixed(0) }}%</strong>
-                                </div>
-                            </div>
+                            <template v-for="section in publicProfileSectionBlocks" :key="section.key">
+                                <div v-if="section.key === 'stats'" class="public-profile-section-block">
+                                    <div class="public-profile-infographic-grid">
+                                        <section class="public-score-panel">
+                                            <div class="public-score-ring" :style="{ '--score': `${Math.min(Math.max(publicProfileStats.averageScore, 0), 100) * 3.6}deg` }">
+                                                <strong>{{ Number(publicProfileStats.averageScore).toFixed(0) }}%</strong>
+                                                <span>Average score</span>
+                                            </div>
+                                            <div class="public-score-meta">
+                                                <div><span>Best</span><strong>{{ Number(publicProfileStats.bestScore).toFixed(0) }}%</strong></div>
+                                                <div><span>Pass rate</span><strong>{{ Number(publicProfileStats.successRate).toFixed(0) }}%</strong></div>
+                                            </div>
+                                        </section>
+                                        <section class="public-outcome-panel">
+                                            <div class="section-head compact-head">
+                                                <h2>Outcome Mix</h2>
+                                                <span class="small muted">{{ publicProfileStats.testsDone }} attempts</span>
+                                            </div>
+                                            <div class="public-outcome-stack" aria-hidden="true">
+                                                <span
+                                                    v-for="item in publicProfileOutcomeBreakdown"
+                                                    :key="item.key"
+                                                    :class="item.key"
+                                                    :style="{ width: `${item.width}%` }"
+                                                ></span>
+                                            </div>
+                                            <div class="public-outcome-legend">
+                                                <div v-for="item in publicProfileOutcomeBreakdown" :key="`legend-${item.key}`">
+                                                    <span :class="item.key"></span>
+                                                    <strong>{{ item.label }}</strong>
+                                                    <em>{{ item.count }}</em>
+                                                </div>
+                                            </div>
+                                        </section>
+                                    </div>
 
-                            <section class="public-achievements">
-                                <div class="section-head compact-head">
-                                    <h2>Achievements</h2>
-                                    <span class="small muted">{{ publicProfileStats.awards.length }} public</span>
-                                </div>
-                                <div v-if="!publicProfileStats.showPublicAwards || !publicProfileStats.awards.length" class="empty">No public achievements.</div>
-                                <div v-else class="achievement-list public-achievement-list">
-                                    <div v-for="award in publicProfileStats.awards" :key="award.id" class="achievement-row">
-                                        <span v-if="award.asset_svg" class="achievement-svg" v-html="award.asset_svg"></span>
-                                        <i v-else :class="['bi', award.award_type === 'certificate' ? 'bi-file-earmark-pdf' : 'bi-award']" aria-hidden="true"></i>
+                                    <div class="public-profile-stats">
                                         <div>
-                                            <strong>{{ award.title }}</strong>
-                                            <div class="small muted">{{ formatDate(award.issued_at) }}</div>
+                                            <span>Completed</span>
+                                            <strong>{{ publicProfileStats.testsDone }}</strong>
+                                        </div>
+                                        <div>
+                                            <span>Passed</span>
+                                            <strong>{{ publicProfileStats.passed }}</strong>
+                                        </div>
+                                        <div>
+                                            <span>Failed</span>
+                                            <strong>{{ publicProfileStats.failed }}</strong>
+                                        </div>
+                                        <div>
+                                            <span>Pass Rate</span>
+                                            <strong>{{ Number(publicProfileStats.successRate).toFixed(0) }}%</strong>
                                         </div>
                                     </div>
                                 </div>
-                            </section>
+
+                                <section v-else-if="section.key === 'topics'" class="public-topic-panel public-profile-section-block">
+                                    <div class="section-head compact-head">
+                                        <h2>Topic Map</h2>
+                                        <span class="small muted">{{ publicProfileTopicRows.length }} areas</span>
+                                    </div>
+                                    <div v-if="!publicProfileTopicRows.length" class="empty">No public topic data yet.</div>
+                                    <div v-else class="public-topic-list">
+                                        <div v-for="topic in publicProfileTopicRows" :key="topic.topic" class="public-topic-row">
+                                            <div>
+                                                <strong>{{ topic.topic }}</strong>
+                                                <span>{{ topic.attempts }} attempts | best {{ topic.best }}% | latest {{ topic.latest }}%</span>
+                                            </div>
+                                            <em>{{ topic.avg }}%</em>
+                                            <div class="public-topic-track"><span :style="{ width: `${topic.width}%` }"></span></div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section v-else-if="section.key === 'weekly'" class="public-week-panel public-profile-section-block">
+                                    <div class="section-head compact-head">
+                                        <h2>Weekly Activity</h2>
+                                        <span class="small muted">Last 7 days</span>
+                                    </div>
+                                    <div class="public-week-chart" aria-label="Weekly public attempts">
+                                        <div v-for="day in publicProfileWeeklyRows" :key="day.date" class="public-week-column">
+                                            <div class="public-week-bar" :style="{ height: `${day.height}%` }">
+                                                <span>{{ day.attempts }}</span>
+                                            </div>
+                                            <strong>{{ day.label }}</strong>
+                                            <small>{{ day.avg }}%</small>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section v-else-if="section.key === 'recent'" class="public-recent-panel public-profile-section-block">
+                                    <div class="section-head compact-head">
+                                        <h2>Recent Attempts</h2>
+                                        <span class="small muted">{{ publicProfileRecentRows.length }} shown</span>
+                                    </div>
+                                    <div v-if="!publicProfileRecentRows.length" class="empty">No public attempts yet.</div>
+                                    <div v-else class="public-recent-list">
+                                        <div v-for="item in publicProfileRecentRows" :key="`${item.topic}-${item.level}-${item.endedAt}`" class="public-recent-row">
+                                            <div>
+                                                <strong>{{ item.level }}</strong>
+                                                <span>{{ item.topic }} | {{ formatDateOnly(item.endedAt) }}</span>
+                                            </div>
+                                            <em :class="item.disqualified ? 'dq' : (item.passed ? 'pass' : 'fail')">{{ item.score }}%</em>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section v-else-if="section.key === 'achievements'" class="public-achievements public-profile-section-block">
+                                    <div class="section-head compact-head">
+                                        <h2>Achievements</h2>
+                                        <span class="small muted">{{ publicProfileAwardMix.total }} public</span>
+                                    </div>
+                                    <div v-if="publicProfileAwardMix.total" class="public-award-mix">
+                                        <div><span>Badges</span><strong>{{ publicProfileAwardMix.badges }}</strong></div>
+                                        <div><span>Certificates</span><strong>{{ publicProfileAwardMix.certificates }}</strong></div>
+                                    </div>
+                                    <div v-if="!publicProfileStats.awards.length" class="empty">No public achievements.</div>
+                                    <div v-else class="achievement-list public-achievement-list">
+                                        <div v-for="award in publicProfileStats.awards" :key="award.id" class="achievement-row">
+                                            <span v-if="award.asset_svg" class="achievement-svg" v-html="award.asset_svg"></span>
+                                            <i v-else :class="['bi', award.award_type === 'certificate' ? 'bi-file-earmark-pdf' : 'bi-award']" aria-hidden="true"></i>
+                                            <div>
+                                                <strong>{{ award.title }}</strong>
+                                                <div class="small muted">{{ formatDate(award.issued_at) }}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+                            </template>
                         </template>
                     </article>
                     <div v-else class="state-card">Profile not found.</div>

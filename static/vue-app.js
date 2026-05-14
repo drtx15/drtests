@@ -1,5 +1,47 @@
 const { createApp } = Vue;
 
+const PUBLIC_PROFILE_COLOR_DEFAULTS = Object.freeze({
+    public_profile_accent_color: "#28566a",
+    public_profile_page_background_color: "#0f1418",
+    public_profile_panel_color: "#151b20",
+    public_profile_text_color: "#f4f7f8",
+    public_profile_muted_color: "#aebbc4",
+    public_profile_border_color: "#35414a",
+    public_profile_success_color: "#8fd19e",
+    public_profile_failure_color: "#ff9187",
+    public_profile_warning_color: "#e5bb76",
+    public_profile_banner_overlay_color: "#071014",
+});
+
+const PUBLIC_PROFILE_COSMETIC_DEFAULTS = Object.freeze({
+    public_profile_panel_opacity: 94,
+    public_profile_background_dim: 60,
+    public_profile_background_blur: 0,
+    public_profile_banner_height: 160,
+    public_profile_card_radius: 8,
+    public_profile_content_width: 1120,
+    public_profile_section_gap: 18,
+    public_profile_avatar_shape: "circle",
+    public_profile_animation_style: "none",
+});
+
+const PUBLIC_PROFILE_SECTION_DEFS = Object.freeze([
+    { key: "stats", label: "Score infographics", flag: "public_profile_show_stats", icon: "bi-speedometer2" },
+    { key: "topics", label: "Topic map", flag: "public_profile_show_topics", icon: "bi-diagram-3" },
+    { key: "weekly", label: "Weekly activity", flag: "public_profile_show_weekly", icon: "bi-calendar-week" },
+    { key: "recent", label: "Recent attempts", flag: "public_profile_show_recent", icon: "bi-clock-history" },
+    { key: "achievements", label: "Achievements", flag: "show_public_awards", icon: "bi-award" },
+]);
+const PUBLIC_PROFILE_DEFAULT_SECTION_ORDER = PUBLIC_PROFILE_SECTION_DEFS.map((item) => item.key).join(",");
+const PUBLIC_PROFILE_ANIMATION_OPTIONS = Object.freeze([
+    { value: "none", label: "None" },
+    { value: "breath", label: "Calm breath" },
+    { value: "shine", label: "Progress light" },
+    { value: "glow", label: "Edge glow" },
+    { value: "float", label: "Slow drift" },
+    { value: "pulse", label: "Data pulse" },
+]);
+
 createApp({
     data() {
         return {
@@ -107,8 +149,28 @@ createApp({
                     profile_picture_url: "",
                     profile_picture_file_name: "",
                     show_public_awards: false,
+                    public_profile_headline: "",
+                    public_profile_bio: "",
+                    public_profile_background_url: "",
+                    public_profile_background_file_name: "",
+                    public_profile_page_background_url: "",
+                    public_profile_page_background_file_name: "",
+                    ...PUBLIC_PROFILE_COLOR_DEFAULTS,
+                    ...PUBLIC_PROFILE_COSMETIC_DEFAULTS,
+                    public_profile_section_order: PUBLIC_PROFILE_DEFAULT_SECTION_ORDER,
+                    public_profile_show_avatar: true,
+                    public_profile_show_banner: true,
+                    public_profile_show_bio: true,
+                    public_profile_show_stats: true,
+                    public_profile_show_topics: true,
+                    public_profile_show_recent: true,
+                    public_profile_show_weekly: true,
+                    public_profile_show_email: false,
+                    public_profile_show_role: true,
                 },
                 profile_picture_uploading: false,
+                profile_background_uploading: false,
+                profile_page_background_uploading: false,
             },
             publicProfile: {
                 loading: false,
@@ -507,16 +569,312 @@ createApp({
             const data = this.publicProfile.data || {};
             return {
                 username: data.username || this.publicProfile.username || "",
+                email: data.email || "",
+                role: data.role || "",
                 profilePictureUrl: data.profile_picture_url || "",
                 profilePublic: Boolean(data.profile_public),
                 message: data.message || "",
                 showPublicAwards: Boolean(data.show_public_awards),
+                headline: data.public_profile_headline || "",
+                bio: data.public_profile_bio || "",
+                backgroundUrl: data.public_profile_background_url || "",
+                pageBackgroundUrl: data.public_profile_page_background_url || "",
+                accentColor: data.public_profile_accent_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_accent_color,
+                pageBackgroundColor: data.public_profile_page_background_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_page_background_color,
+                panelColor: data.public_profile_panel_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_panel_color,
+                textColor: data.public_profile_text_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_text_color,
+                mutedColor: data.public_profile_muted_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_muted_color,
+                borderColor: data.public_profile_border_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_border_color,
+                successColor: data.public_profile_success_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_success_color,
+                failureColor: data.public_profile_failure_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_failure_color,
+                warningColor: data.public_profile_warning_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_warning_color,
+                bannerOverlayColor: data.public_profile_banner_overlay_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_banner_overlay_color,
+                panelOpacity: Number(data.public_profile_panel_opacity ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_panel_opacity),
+                backgroundDim: Number(data.public_profile_background_dim ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_background_dim),
+                backgroundBlur: Number(data.public_profile_background_blur ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_background_blur),
+                bannerHeight: Number(data.public_profile_banner_height ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_banner_height),
+                cardRadius: Number(data.public_profile_card_radius ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_card_radius),
+                contentWidth: Number(data.public_profile_content_width ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_content_width),
+                sectionGap: Number(data.public_profile_section_gap ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_section_gap),
+                avatarShape: data.public_profile_avatar_shape || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_avatar_shape,
+                animationStyle: data.public_profile_animation_style || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_animation_style,
+                sectionOrder: data.public_profile_section_order || PUBLIC_PROFILE_DEFAULT_SECTION_ORDER,
+                showAvatar: data.public_profile_show_avatar !== false,
+                showBanner: data.public_profile_show_banner !== false,
+                showBio: data.public_profile_show_bio !== false,
+                showStats: data.public_profile_show_stats !== false,
+                showTopics: data.public_profile_show_topics !== false,
+                showRecent: data.public_profile_show_recent !== false,
+                showWeekly: data.public_profile_show_weekly !== false,
+                showEmail: Boolean(data.public_profile_show_email),
+                showRole: data.public_profile_show_role !== false,
                 testsDone: Number(data.tests_done) || 0,
                 passed: Number(data.passed_tests) || 0,
                 failed: Number(data.failed_tests) || 0,
+                disqualified: Number(data.disqualified_tests) || 0,
                 successRate: Number(data.success_rate_percent) || 0,
+                averageScore: Number(data.average_score_percent) || 0,
+                bestScore: Number(data.best_score_percent) || 0,
+                topicStats: Array.isArray(data.topic_stats) ? data.topic_stats : [],
+                recentResults: Array.isArray(data.recent_results) ? data.recent_results : [],
+                weeklyActivity: Array.isArray(data.weekly_activity) ? data.weekly_activity : [],
                 awards: Array.isArray(data.awards) ? data.awards : [],
             };
+        },
+        publicProfileThemeStyle() {
+            const color = (value, fallback) => /^#[0-9a-fA-F]{6}$/.test(value || "") ? value : fallback;
+            return {
+                "--public-accent": color(this.publicProfileStats.accentColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_accent_color),
+                "--public-page-color": color(this.publicProfileStats.pageBackgroundColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_page_background_color),
+                "--public-panel-color": color(this.publicProfileStats.panelColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_panel_color),
+                "--public-text-color": color(this.publicProfileStats.textColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_text_color),
+                "--public-muted-color": color(this.publicProfileStats.mutedColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_muted_color),
+                "--public-border-color": color(this.publicProfileStats.borderColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_border_color),
+                "--public-success-color": color(this.publicProfileStats.successColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_success_color),
+                "--public-failure-color": color(this.publicProfileStats.failureColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_failure_color),
+                "--public-warning-color": color(this.publicProfileStats.warningColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_warning_color),
+                "--public-banner-overlay-color": color(this.publicProfileStats.bannerOverlayColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_banner_overlay_color),
+                "--public-panel-opacity": `${Math.min(Math.max(Number(this.publicProfileStats.panelOpacity) || 94, 55), 100)}%`,
+                "--public-background-dim": `${Math.min(Math.max(Number(this.publicProfileStats.backgroundDim) || 0, 0), 90)}%`,
+                "--public-background-blur": `${Math.min(Math.max(Number(this.publicProfileStats.backgroundBlur) || 0, 0), 20)}px`,
+                "--public-banner-height": `${Math.min(Math.max(Number(this.publicProfileStats.bannerHeight) || 160, 80), 320)}px`,
+                "--public-card-radius": `${Math.min(Math.max(Number(this.publicProfileStats.cardRadius) || 0, 0), 20)}px`,
+                "--public-content-width": `${Math.min(Math.max(Number(this.publicProfileStats.contentWidth) || 1120, 760), 1400)}px`,
+                "--public-section-gap": `${Math.min(Math.max(Number(this.publicProfileStats.sectionGap) || 18, 8), 32)}px`,
+            };
+        },
+        publicProfileCoverStyle() {
+            const raw = String(this.publicProfileStats.backgroundUrl || "").replace(/["\\\n\r]/g, "");
+            if (!raw) return {};
+            return { backgroundImage: `linear-gradient(90deg, color-mix(in srgb, var(--public-banner-overlay-color) 42%, transparent), color-mix(in srgb, var(--public-banner-overlay-color) 10%, transparent)), url("${raw}")` };
+        },
+        publicProfilePageBackgroundStyle() {
+            const raw = String(this.publicProfileStats.pageBackgroundUrl || "").replace(/["\\\n\r]/g, "");
+            const color = /^#[0-9a-fA-F]{6}$/.test(this.publicProfileStats.pageBackgroundColor || "")
+                ? this.publicProfileStats.pageBackgroundColor
+                : PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_page_background_color;
+            const style = { backgroundColor: color };
+            if (raw) {
+                const dim = Math.min(Math.max(Number(this.publicProfileStats.backgroundDim) || 0, 0), 90);
+                const strongDim = Math.min(dim + 18, 96);
+                style.backgroundImage = `linear-gradient(180deg, color-mix(in srgb, var(--public-page-color) ${dim}%, transparent), color-mix(in srgb, var(--public-page-color) ${strongDim}%, transparent)), url("${raw}")`;
+                style.filter = `blur(var(--public-background-blur))`;
+                style.transform = this.publicProfileStats.backgroundBlur ? "scale(1.03)" : "none";
+            }
+            return style;
+        },
+        publicProfileOutcomeBreakdown() {
+            const stats = this.publicProfileStats;
+            const disqualified = Math.max(Number(stats.disqualified) || 0, 0);
+            const failedOnly = Math.max((Number(stats.failed) || 0) - disqualified, 0);
+            const items = [
+                { key: "pass", label: "Passed", count: Number(stats.passed) || 0 },
+                { key: "fail", label: "Failed", count: failedOnly },
+                { key: "dq", label: "Disqualified", count: disqualified },
+            ];
+            const total = Math.max(items.reduce((sum, item) => sum + item.count, 0), 1);
+            return items.map((item) => ({
+                ...item,
+                percent: Math.round((item.count / total) * 100),
+                width: item.count ? Math.max(4, Math.round((item.count / total) * 100)) : 0,
+            }));
+        },
+        publicProfileTopicRows() {
+            return this.publicProfileStats.topicStats.slice(0, 6).map((item) => {
+                const attempts = Math.max(Number(item.attempts) || 0, 0);
+                const passed = Math.max(Number(item.passed) || 0, 0);
+                const passRate = attempts ? Math.round((passed / attempts) * 100) : 0;
+                const avg = Math.round(Number(item.avg_score_percent) || 0);
+                return {
+                    topic: item.topic_name || "General",
+                    attempts,
+                    passRate,
+                    avg,
+                    best: Math.round(Number(item.best_score_percent) || 0),
+                    latest: Math.round(Number(item.latest_score_percent) || 0),
+                    lastAt: item.last_attempt_at || "",
+                    width: Math.max(4, Math.min(100, avg)),
+                };
+            });
+        },
+        publicProfileRecentRows() {
+            return this.publicProfileStats.recentResults.slice(0, 6).map((item) => ({
+                topic: item.topic_name || "General",
+                level: item.level_name || "Assessment",
+                score: Math.round(Number(item.success_percent) || 0),
+                passed: Boolean(item.passed),
+                disqualified: Boolean(item.disqualified),
+                endedAt: item.ended_at || "",
+            }));
+        },
+        publicProfileWeeklyRows() {
+            const formatter = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+            const rows = this.publicProfileStats.weeklyActivity.map((item) => {
+                const date = new Date(`${item.date}T00:00:00`);
+                const attempts = Number(item.attempts) || 0;
+                const avg = Math.round(Number(item.avg_score_percent) || 0);
+                return {
+                    date: item.date,
+                    label: Number.isNaN(date.getTime()) ? item.date : formatter.format(date),
+                    attempts,
+                    avg,
+                    passed: Number(item.passed) || 0,
+                    failed: Number(item.failed) || 0,
+                    disqualified: Number(item.disqualified) || 0,
+                };
+            });
+            const maxAttempts = Math.max(...rows.map((item) => item.attempts), 1);
+            return rows.map((item) => ({
+                ...item,
+                height: item.attempts ? Math.max(16, Math.round((item.attempts / maxAttempts) * 100)) : 8,
+            }));
+        },
+        publicProfileAwardMix() {
+            const awards = this.publicProfileStats.awards || [];
+            const badges = awards.filter((award) => award.award_type !== "certificate").length;
+            const certificates = awards.filter((award) => award.award_type === "certificate").length;
+            return { badges, certificates, total: awards.length };
+        },
+        publicProfileSectionBlocks() {
+            const visibleByKey = {
+                stats: this.publicProfileStats.showStats,
+                topics: this.publicProfileStats.showTopics,
+                weekly: this.publicProfileStats.showWeekly,
+                recent: this.publicProfileStats.showRecent,
+                achievements: this.publicProfileStats.showPublicAwards,
+            };
+            return this.normalizedPublicProfileSectionKeys(this.publicProfileStats.sectionOrder)
+                .map((key) => PUBLIC_PROFILE_SECTION_DEFS.find((item) => item.key === key))
+                .filter(Boolean)
+                .filter((item) => visibleByKey[item.key] !== false);
+        },
+        publicProfileSectionOptions() {
+            return PUBLIC_PROFILE_SECTION_DEFS;
+        },
+        settingsColorControls() {
+            return [
+                { field: "public_profile_accent_color", label: "Accent" },
+                { field: "public_profile_page_background_color", label: "Page" },
+                { field: "public_profile_panel_color", label: "Panel" },
+                { field: "public_profile_text_color", label: "Text" },
+                { field: "public_profile_muted_color", label: "Muted" },
+                { field: "public_profile_border_color", label: "Border" },
+                { field: "public_profile_success_color", label: "Pass" },
+                { field: "public_profile_failure_color", label: "Fail" },
+                { field: "public_profile_warning_color", label: "Warn" },
+                { field: "public_profile_banner_overlay_color", label: "Banner shade" },
+            ];
+        },
+        settingsPrimaryColorControls() {
+            return this.settingsColorControls.slice(0, 4);
+        },
+        settingsAdvancedColorControls() {
+            return this.settingsColorControls.slice(4);
+        },
+        settingsCosmeticControls() {
+            return [
+                { field: "public_profile_panel_opacity", label: "Panel opacity", min: 55, max: 100, suffix: "%" },
+                { field: "public_profile_background_dim", label: "Background dim", min: 0, max: 90, suffix: "%" },
+                { field: "public_profile_background_blur", label: "Background blur", min: 0, max: 20, suffix: "px" },
+                { field: "public_profile_banner_height", label: "Banner height", min: 80, max: 320, suffix: "px" },
+                { field: "public_profile_card_radius", label: "Corner radius", min: 0, max: 20, suffix: "px" },
+                { field: "public_profile_content_width", label: "Content width", min: 760, max: 1400, suffix: "px" },
+                { field: "public_profile_section_gap", label: "Section gap", min: 8, max: 32, suffix: "px" },
+            ];
+        },
+        settingsPrimaryLayoutControls() {
+            const primary = new Set([
+                "public_profile_content_width",
+                "public_profile_section_gap",
+                "public_profile_banner_height",
+                "public_profile_card_radius",
+            ]);
+            return this.settingsCosmeticControls.filter((item) => primary.has(item.field));
+        },
+        settingsAdvancedLayoutControls() {
+            const primary = new Set(this.settingsPrimaryLayoutControls.map((item) => item.field));
+            return this.settingsCosmeticControls.filter((item) => !primary.has(item.field));
+        },
+        settingsAnimationOptions() {
+            return PUBLIC_PROFILE_ANIMATION_OPTIONS;
+        },
+        settingsPreviewThemeStyle() {
+            const form = this.settings.form || {};
+            const color = (value, fallback) => /^#[0-9a-fA-F]{6}$/.test(value || "") ? value : fallback;
+            const number = (field, fallback, min, max) => Math.min(Math.max(Number(form[field]) || fallback, min), max);
+            return {
+                "--settings-preview-accent": color(form.public_profile_accent_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_accent_color),
+                "--settings-preview-page": color(form.public_profile_page_background_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_page_background_color),
+                "--settings-preview-panel": color(form.public_profile_panel_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_panel_color),
+                "--settings-preview-text": color(form.public_profile_text_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_text_color),
+                "--settings-preview-muted": color(form.public_profile_muted_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_muted_color),
+                "--settings-preview-border": color(form.public_profile_border_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_border_color),
+                "--settings-preview-success": color(form.public_profile_success_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_success_color),
+                "--settings-preview-failure": color(form.public_profile_failure_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_failure_color),
+                "--settings-preview-warning": color(form.public_profile_warning_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_warning_color),
+                "--settings-preview-overlay": color(form.public_profile_banner_overlay_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_banner_overlay_color),
+                "--settings-preview-panel-opacity": `${number("public_profile_panel_opacity", 94, 55, 100)}%`,
+                "--settings-preview-radius": `${number("public_profile_card_radius", 8, 0, 20)}px`,
+                "--settings-preview-gap": `${number("public_profile_section_gap", 18, 8, 32) / 2}px`,
+            };
+        },
+        settingsPreviewCoverStyle() {
+            const raw = String(this.settings.form.public_profile_background_url || "").replace(/["\\\n\r]/g, "");
+            if (!raw) return {};
+            return {
+                backgroundImage: `linear-gradient(90deg, color-mix(in srgb, var(--settings-preview-overlay) 44%, transparent), color-mix(in srgb, var(--settings-preview-overlay) 12%, transparent)), url("${raw}")`,
+            };
+        },
+        settingsPreviewPageBackgroundStyle() {
+            const raw = String(this.settings.form.public_profile_page_background_url || "").replace(/["\\\n\r]/g, "");
+            if (!raw) return {};
+            const dim = Math.min(Math.max(Number(this.settings.form.public_profile_background_dim) || 0, 0), 90);
+            const strongDim = Math.min(dim + 18, 96);
+            return {
+                backgroundImage: `linear-gradient(180deg, color-mix(in srgb, var(--settings-preview-page) ${dim}%, transparent), color-mix(in srgb, var(--settings-preview-page) ${strongDim}%, transparent)), url("${raw}")`,
+            };
+        },
+        settingsPreviewVisibleSections() {
+            return this.settingsPublicProfileSectionItems
+                .filter((item) => this.settings.form[item.flag] !== false)
+                .slice(0, 4);
+        },
+        settingsPreviewSectionCards() {
+            const stats = this.profileStats || {};
+            const values = {
+                stats: {
+                    metric: `${Number(stats.successRate || 0).toFixed(0)}%`,
+                    caption: "pass rate",
+                },
+                topics: {
+                    metric: String(this.profileTopicStats.length || 0),
+                    caption: "topics",
+                },
+                weekly: {
+                    metric: "7",
+                    caption: "days",
+                },
+                recent: {
+                    metric: String(Math.min(this.profileRecentResults.length || 0, 9)),
+                    caption: "recent",
+                },
+                achievements: {
+                    metric: stats.showPublicAwards ? "On" : "Off",
+                    caption: "awards",
+                },
+            };
+            return this.settingsPublicProfileSectionItems.map((item, index) => ({
+                ...item,
+                index,
+                visible: this.settings.form[item.flag] !== false,
+                metric: values[item.key]?.metric || String(index + 1),
+                caption: values[item.key]?.caption || "section",
+            }));
+        },
+        settingsPublicProfileSectionItems() {
+            return this.normalizedPublicProfileSectionKeys(this.settings.form.public_profile_section_order)
+                .map((key) => PUBLIC_PROFILE_SECTION_DEFS.find((item) => item.key === key))
+                .filter(Boolean);
         },
         profileTopicStats() {
             const byTopic = new Map();
@@ -1058,6 +1416,7 @@ createApp({
     watch: {
         view() {
             this.scheduleAdminSortableRefresh();
+            this.scheduleSettingsSortableRefresh();
         },
         "admin.activeTab"() {
             this.scheduleAdminSortableRefresh();
@@ -1086,6 +1445,9 @@ createApp({
         "admin.courseBlockModalOpen"() {
             this.scheduleAdminSortableRefresh();
         },
+        profileTrendRange() {
+            this.queueProfileMetricAnimation();
+        },
         error(message) {
             if (message) this.pushNotification("error", message);
         },
@@ -1094,6 +1456,138 @@ createApp({
         },
     },
     methods: {
+        publicProfileColorDefault(field) {
+            return PUBLIC_PROFILE_COLOR_DEFAULTS[field] || "#000000";
+        },
+        normalizedPublicProfileSectionKeys(value) {
+            const allowed = new Set(PUBLIC_PROFILE_SECTION_DEFS.map((item) => item.key));
+            const keys = String(value || PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)
+                .split(",")
+                .map((item) => item.trim())
+                .filter((item, index, list) => allowed.has(item) && list.indexOf(item) === index);
+            for (const item of PUBLIC_PROFILE_SECTION_DEFS) {
+                if (!keys.includes(item.key)) keys.push(item.key);
+            }
+            return keys;
+        },
+        resetPublicProfileColors() {
+            Object.assign(this.settings.form, PUBLIC_PROFILE_COLOR_DEFAULTS);
+            this.success = "Profile colors reset to defaults.";
+        },
+        resetPublicProfileCosmetics() {
+            Object.assign(this.settings.form, PUBLIC_PROFILE_COSMETIC_DEFAULTS);
+            this.success = "Profile cosmetics reset to defaults.";
+        },
+        movePublicProfileSection(key, direction) {
+            const keys = this.normalizedPublicProfileSectionKeys(this.settings.form.public_profile_section_order);
+            const index = keys.indexOf(key);
+            const nextIndex = index + direction;
+            if (index < 0 || nextIndex < 0 || nextIndex >= keys.length) return;
+            const [item] = keys.splice(index, 1);
+            keys.splice(nextIndex, 0, item);
+            this.settings.form.public_profile_section_order = keys.join(",");
+        },
+        accountSettingsForm(settings = {}, previous = {}) {
+            const numberValue = (field) => {
+                const raw = settings[field] ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS[field];
+                const value = Number(raw);
+                return Number.isFinite(value) ? value : PUBLIC_PROFILE_COSMETIC_DEFAULTS[field];
+            };
+            return {
+                profile_public: Boolean(settings.profile_public),
+                profile_picture_url: settings.profile_picture_url || "",
+                profile_picture_file_name: previous.profile_picture_file_name || "",
+                show_public_awards: Boolean(settings.show_public_awards),
+                public_profile_headline: settings.public_profile_headline || "",
+                public_profile_bio: settings.public_profile_bio || "",
+                public_profile_background_url: settings.public_profile_background_url || "",
+                public_profile_background_file_name: previous.public_profile_background_file_name || "",
+                public_profile_page_background_url: settings.public_profile_page_background_url || "",
+                public_profile_page_background_file_name: previous.public_profile_page_background_file_name || "",
+                ...Object.fromEntries(Object.keys(PUBLIC_PROFILE_COLOR_DEFAULTS).map((field) => [
+                    field,
+                    settings[field] || PUBLIC_PROFILE_COLOR_DEFAULTS[field],
+                ])),
+                public_profile_panel_opacity: numberValue("public_profile_panel_opacity"),
+                public_profile_background_dim: numberValue("public_profile_background_dim"),
+                public_profile_background_blur: numberValue("public_profile_background_blur"),
+                public_profile_banner_height: numberValue("public_profile_banner_height"),
+                public_profile_card_radius: numberValue("public_profile_card_radius"),
+                public_profile_content_width: numberValue("public_profile_content_width"),
+                public_profile_section_gap: numberValue("public_profile_section_gap"),
+                public_profile_avatar_shape: settings.public_profile_avatar_shape || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_avatar_shape,
+                public_profile_animation_style: settings.public_profile_animation_style || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_animation_style,
+                public_profile_section_order: this.normalizedPublicProfileSectionKeys(settings.public_profile_section_order).join(","),
+                public_profile_show_avatar: settings.public_profile_show_avatar !== false,
+                public_profile_show_banner: settings.public_profile_show_banner !== false,
+                public_profile_show_bio: settings.public_profile_show_bio !== false,
+                public_profile_show_stats: settings.public_profile_show_stats !== false,
+                public_profile_show_topics: settings.public_profile_show_topics !== false,
+                public_profile_show_recent: settings.public_profile_show_recent !== false,
+                public_profile_show_weekly: settings.public_profile_show_weekly !== false,
+                public_profile_show_email: Boolean(settings.public_profile_show_email),
+                public_profile_show_role: settings.public_profile_show_role !== false,
+            };
+        },
+        accountSettingsPayload() {
+            const colorPayload = Object.fromEntries(Object.keys(PUBLIC_PROFILE_COLOR_DEFAULTS).map((field) => [
+                field,
+                String(this.settings.form[field] || "").trim(),
+            ]));
+            return {
+                profile_public: Boolean(this.settings.form.profile_public),
+                profile_picture_url: String(this.settings.form.profile_picture_url || "").trim(),
+                show_public_awards: Boolean(this.settings.form.show_public_awards),
+                public_profile_headline: String(this.settings.form.public_profile_headline || "").trim(),
+                public_profile_bio: String(this.settings.form.public_profile_bio || "").trim(),
+                public_profile_background_url: String(this.settings.form.public_profile_background_url || "").trim(),
+                public_profile_page_background_url: String(this.settings.form.public_profile_page_background_url || "").trim(),
+                ...colorPayload,
+                public_profile_panel_opacity: Number(this.settings.form.public_profile_panel_opacity) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_panel_opacity,
+                public_profile_background_dim: Number(this.settings.form.public_profile_background_dim) || 0,
+                public_profile_background_blur: Number(this.settings.form.public_profile_background_blur) || 0,
+                public_profile_banner_height: Number(this.settings.form.public_profile_banner_height) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_banner_height,
+                public_profile_card_radius: Number(this.settings.form.public_profile_card_radius) || 0,
+                public_profile_content_width: Number(this.settings.form.public_profile_content_width) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_content_width,
+                public_profile_section_gap: Number(this.settings.form.public_profile_section_gap) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_section_gap,
+                public_profile_avatar_shape: String(this.settings.form.public_profile_avatar_shape || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_avatar_shape),
+                public_profile_animation_style: String(this.settings.form.public_profile_animation_style || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_animation_style),
+                public_profile_section_order: this.normalizedPublicProfileSectionKeys(this.settings.form.public_profile_section_order).join(","),
+                public_profile_show_avatar: Boolean(this.settings.form.public_profile_show_avatar),
+                public_profile_show_banner: Boolean(this.settings.form.public_profile_show_banner),
+                public_profile_show_bio: Boolean(this.settings.form.public_profile_show_bio),
+                public_profile_show_stats: Boolean(this.settings.form.public_profile_show_stats),
+                public_profile_show_topics: Boolean(this.settings.form.public_profile_show_topics),
+                public_profile_show_recent: Boolean(this.settings.form.public_profile_show_recent),
+                public_profile_show_weekly: Boolean(this.settings.form.public_profile_show_weekly),
+                public_profile_show_email: Boolean(this.settings.form.public_profile_show_email),
+                public_profile_show_role: Boolean(this.settings.form.public_profile_show_role),
+            };
+        },
+        applyAccountSettingsToUser(user) {
+            if (!user) return;
+            Object.assign(user, {
+                profile_public: this.settings.form.profile_public,
+                profile_picture_url: this.settings.form.profile_picture_url,
+                show_public_awards: this.settings.form.show_public_awards,
+                public_profile_headline: this.settings.form.public_profile_headline,
+                public_profile_bio: this.settings.form.public_profile_bio,
+                public_profile_background_url: this.settings.form.public_profile_background_url,
+                public_profile_page_background_url: this.settings.form.public_profile_page_background_url,
+                ...Object.fromEntries(Object.keys(PUBLIC_PROFILE_COLOR_DEFAULTS).map((field) => [field, this.settings.form[field]])),
+                ...Object.fromEntries(Object.keys(PUBLIC_PROFILE_COSMETIC_DEFAULTS).map((field) => [field, this.settings.form[field]])),
+                public_profile_section_order: this.settings.form.public_profile_section_order,
+                public_profile_show_avatar: this.settings.form.public_profile_show_avatar,
+                public_profile_show_banner: this.settings.form.public_profile_show_banner,
+                public_profile_show_bio: this.settings.form.public_profile_show_bio,
+                public_profile_show_stats: this.settings.form.public_profile_show_stats,
+                public_profile_show_topics: this.settings.form.public_profile_show_topics,
+                public_profile_show_recent: this.settings.form.public_profile_show_recent,
+                public_profile_show_weekly: this.settings.form.public_profile_show_weekly,
+                public_profile_show_email: this.settings.form.public_profile_show_email,
+                public_profile_show_role: this.settings.form.public_profile_show_role,
+            });
+        },
         pushNotification(type, message) {
             const text = String(message || "").trim();
             if (!text) return;
@@ -1162,6 +1656,10 @@ createApp({
                 window.cancelAnimationFrame(this._viewMotionFrame);
                 this._viewMotionFrame = 0;
             }
+            if (this._profileMotionFrame) {
+                window.cancelAnimationFrame(this._profileMotionFrame);
+                this._profileMotionFrame = 0;
+            }
             if (Array.isArray(this._motionCleanup)) {
                 this._motionCleanup.forEach((cleanup) => cleanup());
             }
@@ -1181,14 +1679,14 @@ createApp({
             const source = event?.target;
             if (!source || typeof source.closest !== "function") return null;
             const selector = mode === "hover"
-                ? ".course-card, .test-card, .course-outline-block:not(.locked), .assignment-row:not(.assignment-review-row)"
-                : "button, a, .course-card, .test-card, .course-outline-block:not(.locked), .course-content-toggle, .assignment-row";
+                ? ".course-card, .test-card, .course-outline-block:not(.locked), .assignment-row:not(.assignment-review-row), .test-option-choice, .profile-score-ring, .profile-skill-row, .profile-outcome-row, .profile-trend-stat-grid > div, .profile-week-bar, .profile-trend-timeline-item, .achievement-row, .trend-dot, .public-score-panel, .public-outcome-panel, .public-topic-row, .public-week-column, .public-recent-row"
+                : "button, a, .course-card, .test-card, .course-outline-block:not(.locked), .course-content-toggle, .assignment-row, .test-option-choice";
             const target = source.closest(selector);
             const root = this.motionDomRoot();
             if (!target || (typeof root.contains === "function" && !root.contains(target))) return null;
             if (this.isAdminSurface(target)) return null;
             if (target.closest(".course-drag-handle, .chapter-drag-handle, .section-drag-handle, .course-block-drag-handle, .admin-section-drag-handle")) return null;
-            if (target.closest("input, textarea, select, label, video, audio")) return null;
+            if (!target.matches(".test-option-choice") && target.closest("input, textarea, select, label, video, audio")) return null;
             if (target.matches("button:disabled, [aria-disabled='true']")) return null;
             return target;
         },
@@ -1198,9 +1696,10 @@ createApp({
             const target = this.motionTargetFromEvent(event);
             if (!target) return;
             const gsap = window.gsap;
-            const scale = target.matches("button, a, .nav-btn, .theme-toggle") ? 0.96 : 0.985;
+            const scale = target.matches("button, a, .nav-btn, .theme-toggle") ? 0.96 : (target.matches(".test-option-choice") ? 0.975 : 0.985);
             gsap.killTweensOf(target);
             gsap.to(target, { scale, duration: 0.08, ease: "power2.out", transformOrigin: "50% 50%" });
+            this.animateTargetIcons(target, "press");
             const release = () => {
                 gsap.to(target, { scale: 1, duration: 0.42, ease: "elastic.out(1, 0.42)", clearProps: "scale" });
                 document.removeEventListener("pointerup", release, true);
@@ -1216,12 +1715,15 @@ createApp({
             const target = this.motionTargetFromEvent(event);
             if (!target) return;
             this.spawnActionBurst(event.clientX, event.clientY, target);
+            this.playButtonActionSweep(target);
+            this.animateTargetIcons(target, "click");
         },
         handleMotionPointerOver(event) {
             if (!this.motionEnabled()) return;
             const target = this.motionTargetFromEvent(event, "hover");
             if (!target || target.contains(event.relatedTarget)) return;
             target.classList.add("motion-hovered");
+            this.animateTargetIcons(target, "hover");
             window.gsap.to(target, {
                 y: -3,
                 rotateX: 1.2,
@@ -1237,6 +1739,7 @@ createApp({
             const target = source?.closest?.(".motion-hovered");
             if (!target || target.contains(event.relatedTarget)) return;
             target.classList.remove("motion-hovered");
+            this.resetTargetIcons(target);
             window.gsap.to(target, {
                 y: 0,
                 rotateX: 0,
@@ -1245,6 +1748,74 @@ createApp({
                 ease: "power2.out",
                 clearProps: "transform",
             });
+        },
+        actionIconTargets(target) {
+            if (!target || typeof target.querySelectorAll !== "function") return [];
+            return Array.from(target.querySelectorAll(".bi, .icon, .option-letter"))
+                .filter((icon, index, list) => list.indexOf(icon) === index)
+                .filter((icon) => !icon.closest(".admin-main, .admin-modal-backdrop"));
+        },
+        animateTargetIcons(target, mode = "click") {
+            if (!this.motionEnabled()) return;
+            const icons = this.actionIconTargets(target);
+            if (!icons.length) return;
+            const gsap = window.gsap;
+            gsap.killTweensOf(icons);
+            if (mode === "hover") {
+                gsap.to(icons, {
+                    y: -1,
+                    rotation: target.matches(".test-option-choice") ? 0 : -5,
+                    scale: 1.08,
+                    duration: 0.18,
+                    ease: "power2.out",
+                });
+                return;
+            }
+            if (mode === "press") {
+                gsap.to(icons, {
+                    scale: 0.9,
+                    rotation: target.matches(".test-option-choice") ? 0 : 4,
+                    duration: 0.08,
+                    ease: "power2.out",
+                });
+                return;
+            }
+            gsap.timeline()
+                .to(icons, {
+                    y: -3,
+                    scale: 1.24,
+                    rotation: target.matches(".test-option-choice") ? 0 : 9,
+                    duration: 0.12,
+                    ease: "power2.out",
+                })
+                .to(icons, {
+                    y: 0,
+                    scale: 1,
+                    rotation: 0,
+                    duration: 0.36,
+                    ease: "elastic.out(1, 0.46)",
+                    clearProps: "transform",
+                });
+        },
+        resetTargetIcons(target) {
+            if (!this.motionEnabled()) return;
+            const icons = this.actionIconTargets(target);
+            if (!icons.length) return;
+            window.gsap.to(icons, {
+                y: 0,
+                rotation: 0,
+                scale: 1,
+                duration: 0.18,
+                ease: "power2.out",
+                clearProps: "transform",
+            });
+        },
+        playButtonActionSweep(target) {
+            if (!target || !target.matches?.(".btn, .icon-btn, .nav-btn, .theme-toggle, .test-question-dot, .test-option-choice")) return;
+            target.classList.remove("motion-action-sweep");
+            void target.offsetWidth;
+            target.classList.add("motion-action-sweep");
+            window.setTimeout(() => target.classList.remove("motion-action-sweep"), 620);
         },
         ensureActionBurstLayer() {
             if (typeof document === "undefined") return null;
@@ -1353,17 +1924,36 @@ createApp({
                     profile: [
                         ".profile-page .profile-hero-panel",
                         ".profile-page .profile-trend-panel",
+                        ".profile-page .profile-score-ring",
                         ".profile-page .profile-sidebar-section",
+                        ".profile-page .achievement-row",
+                        ".profile-page .profile-skill-row",
+                        ".profile-page .profile-outcome-row",
+                        ".profile-page .profile-trend-stat-grid > div",
+                        ".profile-page .profile-week-bar",
+                        ".profile-page .profile-trend-timeline-item",
                         ".profile-page .profile-timeline-item",
+                        ".profile-page .trend-dot",
                     ],
                     settings: [
                         ".settings-page .settings-page-head",
-                        ".settings-page .panel",
+                        ".settings-page .settings-summary",
+                        ".settings-page .settings-band",
+                        ".settings-page .settings-mini-section-card",
                     ],
                     publicProfile: [
                         ".public-profile-page .public-profile-topbar",
+                        ".public-profile-page .public-profile-cover",
                         ".public-profile-page .public-profile-shell",
+                        ".public-profile-page .public-profile-identity",
+                        ".public-profile-page .public-profile-section-block",
+                        ".public-profile-page .public-score-panel",
+                        ".public-profile-page .public-outcome-panel",
                         ".public-profile-page .public-profile-stats > div",
+                        ".public-profile-page .public-topic-row",
+                        ".public-profile-page .public-week-column",
+                        ".public-profile-page .public-recent-row",
+                        ".public-profile-page .achievement-row",
                     ],
                     admin: [
                         ".admin-main .admin-sidebar",
@@ -1392,8 +1982,91 @@ createApp({
                     stagger: adminMotion ? 0.012 : 0.035,
                     ease: adminMotion ? "power1.out" : "power3.out",
                     clearProps: "opacity,visibility,transform",
-                    onComplete: () => this.refreshGsapDraggables(),
+                    onComplete: () => {
+                        this.refreshGsapDraggables();
+                        if (this.view === "profile") this.animateProfileMetrics();
+                    },
                 });
+            });
+        },
+        queueProfileMetricAnimation() {
+            if (typeof window === "undefined" || this.view !== "profile") return;
+            if (this._profileMotionFrame) window.cancelAnimationFrame(this._profileMotionFrame);
+            this._profileMotionFrame = window.requestAnimationFrame(() => {
+                this._profileMotionFrame = 0;
+                this.animateProfileMetrics();
+            });
+        },
+        animateProfileMetrics() {
+            this.$nextTick(() => {
+                if (!this.motionEnabled() || this.view !== "profile") return;
+                const root = this.motionDomRoot();
+                const bars = Array.from(root.querySelectorAll([
+                    ".profile-page .profile-overall-track span",
+                    ".profile-page .profile-skill-track span",
+                    ".profile-page .profile-week-bar-track span",
+                    ".profile-page .profile-outcome-stack span",
+                    ".profile-page .profile-outcome-row > span",
+                ].join(",")));
+                if (bars.length) {
+                    window.gsap.killTweensOf(bars);
+                    window.gsap.fromTo(bars, {
+                        scaleX: 0,
+                        transformOrigin: "0 50%",
+                    }, {
+                        scaleX: 1,
+                        duration: 0.52,
+                        stagger: 0.018,
+                        ease: "power3.out",
+                        clearProps: "transform",
+                    });
+                }
+                const avatar = root.querySelector(".profile-page .profile-avatar");
+                if (avatar) {
+                    window.gsap.fromTo(avatar, {
+                        scale: 0.88,
+                        rotation: -3,
+                    }, {
+                        scale: 1,
+                        rotation: 0,
+                        duration: 0.5,
+                        ease: "elastic.out(1, 0.45)",
+                        clearProps: "transform",
+                    });
+                }
+                const trendLines = Array.from(root.querySelectorAll(".profile-page .trend-line, .profile-page .trend-threshold-line"));
+                trendLines.forEach((line) => {
+                    let length = 0;
+                    try {
+                        length = line.getTotalLength();
+                    } catch (_err) {
+                        length = 0;
+                    }
+                    if (!length) return;
+                    window.gsap.fromTo(line, {
+                        strokeDasharray: length,
+                        strokeDashoffset: length,
+                    }, {
+                        strokeDashoffset: 0,
+                        duration: 0.62,
+                        ease: "power2.out",
+                        clearProps: "stroke-dasharray,stroke-dashoffset",
+                    });
+                });
+                const dots = Array.from(root.querySelectorAll(".profile-page .trend-dot"));
+                if (dots.length) {
+                    window.gsap.fromTo(dots, {
+                        scale: 0,
+                        opacity: 0,
+                    }, {
+                        scale: 1,
+                        opacity: 1,
+                        duration: 0.34,
+                        stagger: 0.026,
+                        ease: "back.out(2.4)",
+                        clearProps: "opacity,transform",
+                    });
+                }
             });
         },
         animateScopedTargets(selector, options = {}) {
@@ -1432,6 +2105,116 @@ createApp({
                 scale: 0.985,
                 duration: 0.24,
                 ease: "power2.out",
+            });
+        },
+        animateTestStartSequence() {
+            this.$nextTick(() => {
+                if (!this.motionEnabled()) return;
+                const root = this.motionDomRoot();
+                const targets = Array.from(root.querySelectorAll([
+                    ".test-page .test-runner-head",
+                    ".test-page .test-progress",
+                    ".test-page .test-security-banner",
+                    ".test-page .test-question-nav",
+                    ".test-page .test-section-progress",
+                    ".test-page .test-question-card",
+                    ".test-page .test-runner-actions",
+                ].join(","))).filter((element) => !this.isAdminSurface(element));
+                if (!targets.length) return;
+                const timeline = window.gsap.timeline({ defaults: { ease: "power3.out" } });
+                timeline.fromTo(targets, {
+                    autoAlpha: 0,
+                    y: 14,
+                    scale: 0.985,
+                }, {
+                    autoAlpha: 1,
+                    y: 0,
+                    scale: 1,
+                    duration: 0.44,
+                    stagger: 0.045,
+                    clearProps: "opacity,visibility,transform",
+                });
+                timeline.fromTo(root.querySelectorAll(".test-question-dot"), {
+                    scale: 0.7,
+                }, {
+                    scale: 1,
+                    duration: 0.32,
+                    stagger: 0.018,
+                    ease: "back.out(2)",
+                    clearProps: "transform",
+                }, "-=0.22");
+            });
+        },
+        animateTestOptionSelection(questionId, optionIndex, selected = true) {
+            this.$nextTick(() => {
+                if (!this.motionEnabled()) return;
+                const safeQuestionId = Number(questionId) || 0;
+                const safeOptionIndex = Number(optionIndex);
+                if (!safeQuestionId || !Number.isFinite(safeOptionIndex)) return;
+                const option = this.motionDomRoot().querySelector(`.test-option-choice[data-question-id="${safeQuestionId}"][data-option-index="${safeOptionIndex}"]`);
+                if (!option) return;
+                const letter = option.querySelector(".option-letter");
+                const timeline = window.gsap.timeline();
+                timeline.fromTo(option, {
+                    scale: selected ? 0.97 : 1.01,
+                    x: selected ? -5 : 3,
+                }, {
+                    scale: 1,
+                    x: 0,
+                    duration: selected ? 0.3 : 0.2,
+                    ease: selected ? "elastic.out(1, 0.48)" : "power2.out",
+                    clearProps: "transform",
+                });
+                if (letter && selected) {
+                    timeline.fromTo(letter, {
+                        scale: 0.72,
+                        rotation: -12,
+                    }, {
+                        scale: 1,
+                        rotation: 0,
+                        duration: 0.36,
+                        ease: "back.out(2.2)",
+                        clearProps: "transform",
+                    }, 0);
+                }
+                if (selected) {
+                    const rect = option.getBoundingClientRect();
+                    this.spawnActionBurst(rect.left + 18, rect.top + rect.height / 2, option);
+                }
+            });
+        },
+        animateTestAnswerProgress(questionId = null) {
+            this.$nextTick(() => {
+                if (!this.motionEnabled()) return;
+                const root = this.motionDomRoot();
+                const progress = root.querySelector(".test-page .test-progress span");
+                if (progress) {
+                    window.gsap.fromTo(progress, {
+                        scaleY: 1.85,
+                        transformOrigin: "0 50%",
+                    }, {
+                        scaleY: 1,
+                        duration: 0.34,
+                        ease: "elastic.out(1, 0.48)",
+                        clearProps: "transform",
+                    });
+                }
+                const currentDot = root.querySelector(".test-question-dot.active");
+                if (currentDot) {
+                    window.gsap.fromTo(currentDot, {
+                        scale: 0.82,
+                    }, {
+                        scale: 1,
+                        duration: 0.34,
+                        ease: "back.out(2.4)",
+                        clearProps: "transform",
+                    });
+                }
+                if (questionId) {
+                    const questionIndex = this.testSession.questions.findIndex((question) => Number(question.id) === Number(questionId));
+                    const dot = questionIndex >= 0 ? root.querySelectorAll(".test-question-dot")[questionIndex] : null;
+                    if (dot) this.playButtonActionSweep(dot);
+                }
             });
         },
         killGsapDraggables() {
@@ -1611,6 +2394,86 @@ createApp({
             } else if (this.admin.activeTab === "tests") {
                 this.initAdminTestSectionSortable(baseOptions);
             }
+        },
+        scheduleSettingsSortableRefresh() {
+            if (typeof window === "undefined") return;
+            if (this._settingsSortableFrame) {
+                window.cancelAnimationFrame(this._settingsSortableFrame);
+            }
+            this._settingsSortableFrame = window.requestAnimationFrame(() => {
+                this._settingsSortableFrame = 0;
+                this.$nextTick(() => this.initSettingsSortables());
+            });
+        },
+        clearSettingsSortables() {
+            if (this._settingsDragActive) return;
+            const sortables = Array.isArray(this._settingsSortables) ? this._settingsSortables : [];
+            sortables.forEach((sortable) => {
+                try {
+                    sortable.destroy();
+                } catch (_err) {
+                    // Sortable may already be detached after Vue rerenders.
+                }
+            });
+            this._settingsSortables = [];
+        },
+        destroySettingsSortables() {
+            this._settingsDragActive = false;
+            if (this._settingsSortableFrame) {
+                window.cancelAnimationFrame(this._settingsSortableFrame);
+                this._settingsSortableFrame = 0;
+            }
+            this.clearSettingsSortables();
+        },
+        addSettingsSortable(element, options) {
+            if (!element || !window.Sortable) return;
+            if (!Array.isArray(this._settingsSortables)) this._settingsSortables = [];
+            const onStart = options.onStart;
+            const onEnd = options.onEnd;
+            let flipState = null;
+            this._settingsSortables.push(window.Sortable.create(element, {
+                ...options,
+                onStart: (event) => {
+                    this._settingsDragActive = true;
+                    flipState = this.captureSortableFlip(element, options);
+                    if (typeof onStart === "function") onStart(event);
+                },
+                onEnd: (event) => {
+                    try {
+                        if (typeof onEnd === "function") onEnd(event);
+                        this.playSortableFlip(flipState);
+                    } catch (error) {
+                        this.error = error.message || "Unable to reorder profile section.";
+                    } finally {
+                        flipState = null;
+                        this._settingsDragActive = false;
+                        this.scheduleSettingsSortableRefresh();
+                    }
+                },
+            }));
+        },
+        initSettingsSortables() {
+            if (this._settingsDragActive) return;
+            this.clearSettingsSortables();
+            if (!this.authenticated || this.view !== "settings" || !window.Sortable || !this.$el) return;
+            const sectionBoard = this.motionDomRoot().querySelector('[data-sortable-kind="profile-preview-sections"]');
+            this.addSettingsSortable(sectionBoard, {
+                ...this.sortableBaseOptions(),
+                draggable: ".settings-mini-section-card",
+                handle: ".settings-mini-drag-handle",
+                flipTargets: ".settings-mini-section-card",
+                onEnd: (event) => this.handlePublicProfilePreviewSort(event),
+            });
+        },
+        handlePublicProfilePreviewSort(event) {
+            const container = event?.to;
+            if (!container) return;
+            const keys = Array.from(container.querySelectorAll("[data-section-key]"))
+                .map((element) => String(element.dataset.sectionKey || "").trim())
+                .filter(Boolean);
+            if (!keys.length) return;
+            const normalized = this.normalizedPublicProfileSectionKeys(keys.join(","));
+            this.settings.form.public_profile_section_order = normalized.join(",");
         },
         adminDomRoot() {
             if (this.$el && typeof this.$el.querySelector === "function") return this.$el;
@@ -2622,6 +3485,7 @@ createApp({
                 }
                 this.startTestTimer();
                 this.queueViewAnimation();
+                this.animateTestStartSequence();
             } catch (error) {
                 this.error = error.message;
                 this.testSession.loading = false;
@@ -2649,6 +3513,8 @@ createApp({
         setSingleAnswer(question, optionIndex) {
             if (!question) return;
             this.testSession.answers[question.id] = optionIndex;
+            this.animateTestOptionSelection(question.id, optionIndex, true);
+            this.animateTestAnswerProgress(question.id);
         },
         toggleMultipleAnswer(question, optionIndex, checked) {
             if (!question) return;
@@ -2656,13 +3522,18 @@ createApp({
             if (checked) current.add(optionIndex);
             else current.delete(optionIndex);
             this.testSession.answers[question.id] = Array.from(current).sort((a, b) => a - b);
+            this.animateTestOptionSelection(question.id, optionIndex, checked);
+            this.animateTestAnswerProgress(question.id);
         },
         openAnswerValue(question) {
             return String(this.testSession.answers[question?.id] || "");
         },
         setOpenAnswer(question, value) {
             if (!question) return;
+            const hadAnswer = String(this.testSession.answers[question.id] || "").trim().length > 0;
             this.testSession.answers[question.id] = String(value || "");
+            const hasAnswer = String(value || "").trim().length > 0;
+            if (hasAnswer !== hadAnswer) this.animateTestAnswerProgress(question.id);
         },
         async reportTestViolation(reason) {
             if (!this.testSession.active || this.testSession.result || this.testSession.submitting || !this.testSession.attempt_id) return;
@@ -4697,6 +5568,14 @@ createApp({
             const input = this.$refs.profilePictureInput;
             if (input) input.click();
         },
+        triggerProfileBackgroundUpload() {
+            const input = this.$refs.profileBackgroundInput;
+            if (input) input.click();
+        },
+        triggerProfilePageBackgroundUpload() {
+            const input = this.$refs.profilePageBackgroundInput;
+            if (input) input.click();
+        },
         async handleProfilePictureUpload(event) {
             const file = event?.target?.files?.[0] || null;
             if (!file) return;
@@ -4738,18 +5617,80 @@ createApp({
             const input = this.$refs.profilePictureInput;
             if (input) input.value = "";
         },
+        async handleProfileBackgroundUpload(event) {
+            const file = event?.target?.files?.[0] || null;
+            if (!file) return;
+            this.clearNotices();
+            this.settings.profile_background_uploading = true;
+            this.busy = true;
+            try {
+                const form = new FormData();
+                form.append("file", file);
+                const response = await fetch("/webapi/account/profile-background", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    body: form,
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || "Profile background upload failed.");
+                this.settings.form.public_profile_background_url = data.public_profile_background_url || "";
+                this.settings.form.public_profile_background_file_name = file.name || "Uploaded banner";
+                this.success = "Banner image uploaded.";
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.settings.profile_background_uploading = false;
+                this.busy = false;
+                if (event?.target) event.target.value = "";
+            }
+        },
+        removeProfileBackground() {
+            this.settings.form.public_profile_background_url = "";
+            this.settings.form.public_profile_background_file_name = "";
+            const input = this.$refs.profileBackgroundInput;
+            if (input) input.value = "";
+        },
+        async handleProfilePageBackgroundUpload(event) {
+            const file = event?.target?.files?.[0] || null;
+            if (!file) return;
+            this.clearNotices();
+            this.settings.profile_page_background_uploading = true;
+            this.busy = true;
+            try {
+                const form = new FormData();
+                form.append("file", file);
+                const response = await fetch("/webapi/account/profile-page-background", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    body: form,
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || "Profile page background upload failed.");
+                this.settings.form.public_profile_page_background_url = data.public_profile_page_background_url || "";
+                this.settings.form.public_profile_page_background_file_name = file.name || "Uploaded background";
+                this.success = "Profile page background uploaded.";
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.settings.profile_page_background_uploading = false;
+                this.busy = false;
+                if (event?.target) event.target.value = "";
+            }
+        },
+        removeProfilePageBackground() {
+            this.settings.form.public_profile_page_background_url = "";
+            this.settings.form.public_profile_page_background_file_name = "";
+            const input = this.$refs.profilePageBackgroundInput;
+            if (input) input.value = "";
+        },
         async loadAccountSettings() {
             this.clearNotices();
             this.settings.loading = true;
             this.busy = true;
             try {
                 const settings = await this.request("GET", "/webapi/account/settings");
-                this.settings.form = {
-                    profile_public: Boolean(settings.profile_public),
-                    profile_picture_url: settings.profile_picture_url || "",
-                    profile_picture_file_name: "",
-                    show_public_awards: Boolean(settings.show_public_awards),
-                };
+                this.settings.form = this.accountSettingsForm(settings);
+                this.scheduleSettingsSortableRefresh();
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -4762,27 +5703,12 @@ createApp({
             this.settings.saving = true;
             this.busy = true;
             try {
-                const settings = await this.request("PATCH", "/webapi/account/settings", {
-                    profile_public: Boolean(this.settings.form.profile_public),
-                    profile_picture_url: String(this.settings.form.profile_picture_url || "").trim(),
-                    show_public_awards: Boolean(this.settings.form.show_public_awards),
-                });
-                this.settings.form = {
-                    profile_public: Boolean(settings.profile_public),
-                    profile_picture_url: settings.profile_picture_url || "",
-                    profile_picture_file_name: this.settings.form.profile_picture_file_name || "",
-                    show_public_awards: Boolean(settings.show_public_awards),
-                };
-                if (this.me) {
-                    this.me.profile_public = this.settings.form.profile_public;
-                    this.me.profile_picture_url = this.settings.form.profile_picture_url;
-                    this.me.show_public_awards = this.settings.form.show_public_awards;
-                }
-                if (this.profile?.profile?.user) {
-                    this.profile.profile.user.profile_public = this.settings.form.profile_public;
-                    this.profile.profile.user.profile_picture_url = this.settings.form.profile_picture_url;
-                    this.profile.profile.user.show_public_awards = this.settings.form.show_public_awards;
-                }
+                const previous = this.settings.form;
+                const settings = await this.request("PATCH", "/webapi/account/settings", this.accountSettingsPayload());
+                this.settings.form = this.accountSettingsForm(settings, previous);
+                this.applyAccountSettingsToUser(this.me);
+                this.applyAccountSettingsToUser(this.profile?.profile?.user);
+                this.scheduleSettingsSortableRefresh();
                 this.success = "Account settings saved.";
             } catch (error) {
                 this.error = error.message;
@@ -5048,12 +5974,14 @@ createApp({
         document.addEventListener("keydown", this.handleGlobalKeydown, true);
         await this.bootstrap();
         this.scheduleAdminSortableRefresh();
+        this.scheduleSettingsSortableRefresh();
     },
     beforeUnmount() {
         this.clearAllNotificationTimers();
         this.clearTestTimer();
         this.destroyMotionSystem();
         this.destroyAdminSortables();
+        this.destroySettingsSortables();
         document.removeEventListener("visibilitychange", this.handleTestVisibilityChange);
         window.removeEventListener("blur", this.handleTestWindowBlur);
         window.removeEventListener("pagehide", this.handleTestPageHide);

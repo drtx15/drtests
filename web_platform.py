@@ -53,6 +53,39 @@ class AccountSettingsIn(BaseModel):
     profile_public: bool | None = None
     profile_picture_url: str | None = Field(default=None, max_length=500)
     show_public_awards: bool | None = None
+    public_profile_headline: str | None = Field(default=None, max_length=160)
+    public_profile_bio: str | None = Field(default=None, max_length=700)
+    public_profile_background_url: str | None = Field(default=None, max_length=800)
+    public_profile_page_background_url: str | None = Field(default=None, max_length=800)
+    public_profile_accent_color: str | None = Field(default=None, max_length=20)
+    public_profile_page_background_color: str | None = Field(default=None, max_length=20)
+    public_profile_panel_color: str | None = Field(default=None, max_length=20)
+    public_profile_text_color: str | None = Field(default=None, max_length=20)
+    public_profile_muted_color: str | None = Field(default=None, max_length=20)
+    public_profile_border_color: str | None = Field(default=None, max_length=20)
+    public_profile_success_color: str | None = Field(default=None, max_length=20)
+    public_profile_failure_color: str | None = Field(default=None, max_length=20)
+    public_profile_warning_color: str | None = Field(default=None, max_length=20)
+    public_profile_banner_overlay_color: str | None = Field(default=None, max_length=20)
+    public_profile_panel_opacity: int | None = Field(default=None, ge=55, le=100)
+    public_profile_background_dim: int | None = Field(default=None, ge=0, le=90)
+    public_profile_background_blur: int | None = Field(default=None, ge=0, le=20)
+    public_profile_banner_height: int | None = Field(default=None, ge=80, le=320)
+    public_profile_card_radius: int | None = Field(default=None, ge=0, le=20)
+    public_profile_content_width: int | None = Field(default=None, ge=760, le=1400)
+    public_profile_section_gap: int | None = Field(default=None, ge=8, le=32)
+    public_profile_avatar_shape: str | None = Field(default=None, max_length=20)
+    public_profile_animation_style: str | None = Field(default=None, max_length=20)
+    public_profile_section_order: str | None = Field(default=None, max_length=240)
+    public_profile_show_avatar: bool | None = None
+    public_profile_show_banner: bool | None = None
+    public_profile_show_bio: bool | None = None
+    public_profile_show_stats: bool | None = None
+    public_profile_show_topics: bool | None = None
+    public_profile_show_recent: bool | None = None
+    public_profile_show_weekly: bool | None = None
+    public_profile_show_email: bool | None = None
+    public_profile_show_role: bool | None = None
 
 
 class CreditsIn(BaseModel):
@@ -449,6 +482,48 @@ async def webapi_upload_profile_picture(request: Request, file: UploadFile = Fil
         f"{API_BASE_URL}/account/profile-picture",
         headers={"Authorization": f"Bearer {token}"},
         files={"file": (file.filename or "profile-image", content, file.content_type or "application/octet-stream")},
+        timeout=30,
+    )
+    if response.ok:
+        return response.json()
+    detail = f"{response.status_code} error"
+    try:
+        detail = response.json().get("detail", detail)
+    except Exception:
+        if response.text:
+            detail = response.text
+    raise HTTPException(status_code=response.status_code, detail=detail)
+
+
+@app.post("/webapi/account/profile-background")
+async def webapi_upload_profile_background(request: Request, file: UploadFile = File(...)):
+    token = require_token(request)
+    content = await file.read()
+    response = requests.post(
+        f"{API_BASE_URL}/account/profile-background",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": (file.filename or "profile-background", content, file.content_type or "application/octet-stream")},
+        timeout=30,
+    )
+    if response.ok:
+        return response.json()
+    detail = f"{response.status_code} error"
+    try:
+        detail = response.json().get("detail", detail)
+    except Exception:
+        if response.text:
+            detail = response.text
+    raise HTTPException(status_code=response.status_code, detail=detail)
+
+
+@app.post("/webapi/account/profile-page-background")
+async def webapi_upload_profile_page_background(request: Request, file: UploadFile = File(...)):
+    token = require_token(request)
+    content = await file.read()
+    response = requests.post(
+        f"{API_BASE_URL}/account/profile-page-background",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": (file.filename or "profile-page-background", content, file.content_type or "application/octet-stream")},
         timeout=30,
     )
     if response.ok:

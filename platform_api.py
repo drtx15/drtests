@@ -90,6 +90,33 @@ PROFILE_PICTURE_CONTENT_TYPES = {
     "image/jpeg": "jpg",
     "image/webp": "webp",
 }
+PUBLIC_PROFILE_DEFAULT_COLORS = {
+    "public_profile_accent_color": "#28566a",
+    "public_profile_page_background_color": "#0f1418",
+    "public_profile_panel_color": "#151b20",
+    "public_profile_text_color": "#f4f7f8",
+    "public_profile_muted_color": "#aebbc4",
+    "public_profile_border_color": "#35414a",
+    "public_profile_success_color": "#8fd19e",
+    "public_profile_failure_color": "#ff9187",
+    "public_profile_warning_color": "#e5bb76",
+    "public_profile_banner_overlay_color": "#071014",
+}
+PUBLIC_PROFILE_DEFAULT_SECTION_ORDER = "stats,topics,weekly,recent,achievements"
+PUBLIC_PROFILE_SECTION_KEYS = {"stats", "topics", "weekly", "recent", "achievements"}
+PUBLIC_PROFILE_AVATAR_SHAPES = {"circle", "rounded", "square"}
+PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE = "circle"
+PUBLIC_PROFILE_ANIMATION_STYLES = {"none", "breath", "shine", "glow", "float", "pulse"}
+PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE = "none"
+PUBLIC_PROFILE_NUMERIC_DEFAULTS = {
+    "public_profile_panel_opacity": 94,
+    "public_profile_background_dim": 60,
+    "public_profile_background_blur": 0,
+    "public_profile_banner_height": 160,
+    "public_profile_card_radius": 8,
+    "public_profile_content_width": 1120,
+    "public_profile_section_gap": 18,
+}
 LEARNING_ASSET_MAX_BYTES = int(os.getenv("LEARNING_ASSET_MAX_BYTES", str(500 * 1024 * 1024)))
 LEARNING_ASSET_WEB_PREFIX = "/static/uploads/learning-assets/"
 LEARNING_ASSET_DIR = os.getenv("LEARNING_ASSET_DIR", os.path.join("static", "uploads", "learning-assets"))
@@ -226,6 +253,39 @@ class User(Base):
     profile_public: Mapped[bool] = mapped_column(Boolean, default=False)
     profile_picture_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     show_public_awards: Mapped[bool] = mapped_column(Boolean, default=False)
+    public_profile_headline: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    public_profile_bio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    public_profile_background_url: Mapped[str | None] = mapped_column(String(800), nullable=True)
+    public_profile_page_background_url: Mapped[str | None] = mapped_column(String(800), nullable=True)
+    public_profile_accent_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_page_background_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_panel_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_text_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_muted_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_border_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_success_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_failure_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_warning_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_banner_overlay_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    public_profile_panel_opacity: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"])
+    public_profile_background_dim: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"])
+    public_profile_background_blur: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"])
+    public_profile_banner_height: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"])
+    public_profile_card_radius: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"])
+    public_profile_content_width: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"])
+    public_profile_section_gap: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"])
+    public_profile_avatar_shape: Mapped[str] = mapped_column(String(20), default=PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE)
+    public_profile_animation_style: Mapped[str] = mapped_column(String(20), default=PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE)
+    public_profile_section_order: Mapped[str] = mapped_column(String(240), default=PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)
+    public_profile_show_avatar: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_banner: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_bio: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_stats: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_topics: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_recent: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_weekly: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_email: Mapped[bool] = mapped_column(Boolean, default=False)
+    public_profile_show_role: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
@@ -1362,6 +1422,95 @@ def sanitize_profile_picture_url(value: str | None) -> str | None:
     return raw
 
 
+def sanitize_public_profile_image_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if len(raw) > 800:
+        raise HTTPException(status_code=400, detail="Background image URL must be 800 characters or shorter.")
+    if raw.startswith(PROFILE_PICTURE_WEB_PREFIX):
+        path_part = raw.split("?", 1)[0]
+        filename = os.path.basename(path_part)
+        if not filename or path_part != f"{PROFILE_PICTURE_WEB_PREFIX}{filename}":
+            raise HTTPException(status_code=400, detail="Background image URL is not valid.")
+        return path_part
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Use an https background image URL or leave it blank.")
+    if any(ord(character) < 32 for character in raw):
+        raise HTTPException(status_code=400, detail="Background image URL contains invalid characters.")
+    return raw
+
+
+def sanitize_public_accent_color(value: str | None) -> str | None:
+    return sanitize_public_color(value, "Accent color")
+
+
+def sanitize_public_color(value: str | None, label: str) -> str | None:
+    if value is None:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", raw):
+        raise HTTPException(status_code=400, detail=f"{label} must use #RRGGBB format.")
+    return raw.lower()
+
+
+def sanitize_public_profile_int(value: int | None, label: str, minimum: int, maximum: int) -> int | None:
+    if value is None:
+        return None
+    clean = int(value)
+    if clean < minimum or clean > maximum:
+        raise HTTPException(status_code=400, detail=f"{label} must be between {minimum} and {maximum}.")
+    return clean
+
+
+def sanitize_public_avatar_shape(value: str | None) -> str:
+    if value is None:
+        return PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
+    clean = value.strip().lower()
+    if not clean:
+        return PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
+    if clean not in PUBLIC_PROFILE_AVATAR_SHAPES:
+        raise HTTPException(status_code=400, detail="Avatar shape is not valid.")
+    return clean
+
+
+def sanitize_public_animation_style(value: str | None) -> str:
+    if value is None:
+        return PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
+    clean = value.strip().lower()
+    if not clean:
+        return PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
+    if clean not in PUBLIC_PROFILE_ANIMATION_STYLES:
+        raise HTTPException(status_code=400, detail="Animation style is not valid.")
+    return clean
+
+
+def sanitize_public_section_order(value: str | None) -> str:
+    if value is None:
+        return PUBLIC_PROFILE_DEFAULT_SECTION_ORDER
+    result: list[str] = []
+    for key in value.split(","):
+        clean = key.strip().lower()
+        if clean in PUBLIC_PROFILE_SECTION_KEYS and clean not in result:
+            result.append(clean)
+    for key in PUBLIC_PROFILE_DEFAULT_SECTION_ORDER.split(","):
+        if key not in result:
+            result.append(key)
+    return ",".join(result)
+
+
+def clean_public_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    clean = re.sub(r"\s+", " ", value.strip())
+    return clean or None
+
+
 def local_profile_picture_path(value: str | None) -> str | None:
     if not value or not value.startswith(PROFILE_PICTURE_WEB_PREFIX):
         return None
@@ -1373,6 +1522,15 @@ def local_profile_picture_path(value: str | None) -> str | None:
     if not path.startswith(f"{directory}{os.sep}"):
         return None
     return path
+
+
+def servable_profile_image_url(value: str | None) -> str | None:
+    if not value:
+        return None
+    path = local_profile_picture_path(value)
+    if path and not os.path.exists(path):
+        return None
+    return value
 
 
 def remove_local_profile_picture(value: str | None) -> None:
@@ -1944,6 +2102,39 @@ class UserOut(BaseModel):
     profile_public: bool = False
     profile_picture_url: str | None = None
     show_public_awards: bool = False
+    public_profile_headline: str | None = None
+    public_profile_bio: str | None = None
+    public_profile_background_url: str | None = None
+    public_profile_page_background_url: str | None = None
+    public_profile_accent_color: str | None = None
+    public_profile_page_background_color: str | None = None
+    public_profile_panel_color: str | None = None
+    public_profile_text_color: str | None = None
+    public_profile_muted_color: str | None = None
+    public_profile_border_color: str | None = None
+    public_profile_success_color: str | None = None
+    public_profile_failure_color: str | None = None
+    public_profile_warning_color: str | None = None
+    public_profile_banner_overlay_color: str | None = None
+    public_profile_panel_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    public_profile_background_dim: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]
+    public_profile_background_blur: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]
+    public_profile_banner_height: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    public_profile_card_radius: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]
+    public_profile_content_width: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]
+    public_profile_section_gap: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]
+    public_profile_avatar_shape: str = PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
+    public_profile_animation_style: str = PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
+    public_profile_section_order: str = PUBLIC_PROFILE_DEFAULT_SECTION_ORDER
+    public_profile_show_avatar: bool = True
+    public_profile_show_banner: bool = True
+    public_profile_show_bio: bool = True
+    public_profile_show_stats: bool = True
+    public_profile_show_topics: bool = True
+    public_profile_show_recent: bool = True
+    public_profile_show_weekly: bool = True
+    public_profile_show_email: bool = False
+    public_profile_show_role: bool = True
 
 
 class CreditUpdateIn(BaseModel):
@@ -2116,24 +2307,161 @@ class AccountSettingsOut(BaseModel):
     profile_public: bool = False
     profile_picture_url: str | None = None
     show_public_awards: bool = False
+    public_profile_headline: str | None = None
+    public_profile_bio: str | None = None
+    public_profile_background_url: str | None = None
+    public_profile_page_background_url: str | None = None
+    public_profile_accent_color: str | None = None
+    public_profile_page_background_color: str | None = None
+    public_profile_panel_color: str | None = None
+    public_profile_text_color: str | None = None
+    public_profile_muted_color: str | None = None
+    public_profile_border_color: str | None = None
+    public_profile_success_color: str | None = None
+    public_profile_failure_color: str | None = None
+    public_profile_warning_color: str | None = None
+    public_profile_banner_overlay_color: str | None = None
+    public_profile_panel_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    public_profile_background_dim: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]
+    public_profile_background_blur: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]
+    public_profile_banner_height: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    public_profile_card_radius: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]
+    public_profile_content_width: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]
+    public_profile_section_gap: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]
+    public_profile_avatar_shape: str = PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
+    public_profile_animation_style: str = PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
+    public_profile_section_order: str = PUBLIC_PROFILE_DEFAULT_SECTION_ORDER
+    public_profile_show_avatar: bool = True
+    public_profile_show_banner: bool = True
+    public_profile_show_bio: bool = True
+    public_profile_show_stats: bool = True
+    public_profile_show_topics: bool = True
+    public_profile_show_recent: bool = True
+    public_profile_show_weekly: bool = True
+    public_profile_show_email: bool = False
+    public_profile_show_role: bool = True
 
 
 class AccountSettingsIn(BaseModel):
     profile_public: bool | None = None
     profile_picture_url: str | None = Field(default=None, max_length=500)
     show_public_awards: bool | None = None
+    public_profile_headline: str | None = Field(default=None, max_length=160)
+    public_profile_bio: str | None = Field(default=None, max_length=700)
+    public_profile_background_url: str | None = Field(default=None, max_length=800)
+    public_profile_page_background_url: str | None = Field(default=None, max_length=800)
+    public_profile_accent_color: str | None = Field(default=None, max_length=20)
+    public_profile_page_background_color: str | None = Field(default=None, max_length=20)
+    public_profile_panel_color: str | None = Field(default=None, max_length=20)
+    public_profile_text_color: str | None = Field(default=None, max_length=20)
+    public_profile_muted_color: str | None = Field(default=None, max_length=20)
+    public_profile_border_color: str | None = Field(default=None, max_length=20)
+    public_profile_success_color: str | None = Field(default=None, max_length=20)
+    public_profile_failure_color: str | None = Field(default=None, max_length=20)
+    public_profile_warning_color: str | None = Field(default=None, max_length=20)
+    public_profile_banner_overlay_color: str | None = Field(default=None, max_length=20)
+    public_profile_panel_opacity: int | None = Field(default=None, ge=55, le=100)
+    public_profile_background_dim: int | None = Field(default=None, ge=0, le=90)
+    public_profile_background_blur: int | None = Field(default=None, ge=0, le=20)
+    public_profile_banner_height: int | None = Field(default=None, ge=80, le=320)
+    public_profile_card_radius: int | None = Field(default=None, ge=0, le=20)
+    public_profile_content_width: int | None = Field(default=None, ge=760, le=1400)
+    public_profile_section_gap: int | None = Field(default=None, ge=8, le=32)
+    public_profile_avatar_shape: str | None = Field(default=None, max_length=20)
+    public_profile_animation_style: str | None = Field(default=None, max_length=20)
+    public_profile_section_order: str | None = Field(default=None, max_length=240)
+    public_profile_show_avatar: bool | None = None
+    public_profile_show_banner: bool | None = None
+    public_profile_show_bio: bool | None = None
+    public_profile_show_stats: bool | None = None
+    public_profile_show_topics: bool | None = None
+    public_profile_show_recent: bool | None = None
+    public_profile_show_weekly: bool | None = None
+    public_profile_show_email: bool | None = None
+    public_profile_show_role: bool | None = None
+
+
+class PublicProfileTopicStatOut(BaseModel):
+    topic_name: str
+    attempts: int
+    passed: int
+    failed: int
+    disqualified: int
+    avg_score_percent: float
+    best_score_percent: float
+    latest_score_percent: float
+    last_attempt_at: dt.datetime | None = None
+
+
+class PublicProfileRecentResultOut(BaseModel):
+    topic_name: str
+    level_name: str
+    success_percent: float
+    passed: bool
+    disqualified: bool
+    ended_at: dt.datetime | None = None
+
+
+class PublicProfileWeekOut(BaseModel):
+    date: str
+    attempts: int
+    passed: int
+    failed: int
+    disqualified: int
+    avg_score_percent: float
 
 
 class PublicProfileOut(BaseModel):
     username: str
+    email: EmailStr | None = None
+    role: UserRole | None = None
     profile_picture_url: str | None = None
     profile_public: bool
     message: str | None = None
     show_public_awards: bool = False
+    public_profile_headline: str | None = None
+    public_profile_bio: str | None = None
+    public_profile_background_url: str | None = None
+    public_profile_page_background_url: str | None = None
+    public_profile_accent_color: str | None = None
+    public_profile_page_background_color: str | None = None
+    public_profile_panel_color: str | None = None
+    public_profile_text_color: str | None = None
+    public_profile_muted_color: str | None = None
+    public_profile_border_color: str | None = None
+    public_profile_success_color: str | None = None
+    public_profile_failure_color: str | None = None
+    public_profile_warning_color: str | None = None
+    public_profile_banner_overlay_color: str | None = None
+    public_profile_panel_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    public_profile_background_dim: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]
+    public_profile_background_blur: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]
+    public_profile_banner_height: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    public_profile_card_radius: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]
+    public_profile_content_width: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]
+    public_profile_section_gap: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]
+    public_profile_avatar_shape: str = PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
+    public_profile_animation_style: str = PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
+    public_profile_section_order: str = PUBLIC_PROFILE_DEFAULT_SECTION_ORDER
+    public_profile_show_avatar: bool = True
+    public_profile_show_banner: bool = True
+    public_profile_show_bio: bool = True
+    public_profile_show_stats: bool = True
+    public_profile_show_topics: bool = True
+    public_profile_show_recent: bool = True
+    public_profile_show_weekly: bool = True
+    public_profile_show_email: bool = False
+    public_profile_show_role: bool = True
     tests_done: int | None = None
     passed_tests: int | None = None
     failed_tests: int | None = None
+    disqualified_tests: int | None = None
     success_rate_percent: float | None = None
+    average_score_percent: float | None = None
+    best_score_percent: float | None = None
+    topic_stats: list[PublicProfileTopicStatOut] = Field(default_factory=list)
+    recent_results: list[PublicProfileRecentResultOut] = Field(default_factory=list)
+    weekly_activity: list[PublicProfileWeekOut] = Field(default_factory=list)
     awards: list[AwardOut] = Field(default_factory=list)
 
 
@@ -2586,8 +2914,88 @@ def serialize_user(user: User) -> UserOut:
         credits=user.credits,
         is_active=user.is_active,
         profile_public=bool(getattr(user, "profile_public", False)),
-        profile_picture_url=getattr(user, "profile_picture_url", None),
+        profile_picture_url=servable_profile_image_url(getattr(user, "profile_picture_url", None)),
         show_public_awards=bool(user.show_public_awards),
+        public_profile_headline=getattr(user, "public_profile_headline", None),
+        public_profile_bio=getattr(user, "public_profile_bio", None),
+        public_profile_background_url=servable_profile_image_url(getattr(user, "public_profile_background_url", None)),
+        public_profile_page_background_url=servable_profile_image_url(getattr(user, "public_profile_page_background_url", None)),
+        public_profile_accent_color=getattr(user, "public_profile_accent_color", None),
+        public_profile_page_background_color=getattr(user, "public_profile_page_background_color", None),
+        public_profile_panel_color=getattr(user, "public_profile_panel_color", None),
+        public_profile_text_color=getattr(user, "public_profile_text_color", None),
+        public_profile_muted_color=getattr(user, "public_profile_muted_color", None),
+        public_profile_border_color=getattr(user, "public_profile_border_color", None),
+        public_profile_success_color=getattr(user, "public_profile_success_color", None),
+        public_profile_failure_color=getattr(user, "public_profile_failure_color", None),
+        public_profile_warning_color=getattr(user, "public_profile_warning_color", None),
+        public_profile_banner_overlay_color=getattr(user, "public_profile_banner_overlay_color", None),
+        public_profile_panel_opacity=int(getattr(user, "public_profile_panel_opacity", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]),
+        public_profile_background_dim=int(getattr(user, "public_profile_background_dim", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]),
+        public_profile_background_blur=int(getattr(user, "public_profile_background_blur", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]) or 0),
+        public_profile_banner_height=int(getattr(user, "public_profile_banner_height", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]),
+        public_profile_card_radius=int(getattr(user, "public_profile_card_radius", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]),
+        public_profile_content_width=int(getattr(user, "public_profile_content_width", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]),
+        public_profile_section_gap=int(getattr(user, "public_profile_section_gap", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]),
+        public_profile_avatar_shape=getattr(user, "public_profile_avatar_shape", PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE) or PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE,
+        public_profile_animation_style=getattr(user, "public_profile_animation_style", PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE) or PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE,
+        public_profile_section_order=sanitize_public_section_order(getattr(user, "public_profile_section_order", PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)),
+        public_profile_show_avatar=bool(getattr(user, "public_profile_show_avatar", True)),
+        public_profile_show_banner=bool(getattr(user, "public_profile_show_banner", True)),
+        public_profile_show_bio=bool(getattr(user, "public_profile_show_bio", True)),
+        public_profile_show_stats=bool(getattr(user, "public_profile_show_stats", True)),
+        public_profile_show_topics=bool(getattr(user, "public_profile_show_topics", True)),
+        public_profile_show_recent=bool(getattr(user, "public_profile_show_recent", True)),
+        public_profile_show_weekly=bool(getattr(user, "public_profile_show_weekly", True)),
+        public_profile_show_email=bool(getattr(user, "public_profile_show_email", False)),
+        public_profile_show_role=bool(getattr(user, "public_profile_show_role", True)),
+    )
+
+
+def public_profile_number(user: User, field: str) -> int:
+    default = PUBLIC_PROFILE_NUMERIC_DEFAULTS[field]
+    value = getattr(user, field, default)
+    return int(default if value is None else value)
+
+
+def serialize_account_settings(user: User) -> AccountSettingsOut:
+    return AccountSettingsOut(
+        profile_public=bool(user.profile_public),
+        profile_picture_url=servable_profile_image_url(user.profile_picture_url),
+        show_public_awards=bool(user.show_public_awards),
+        public_profile_headline=user.public_profile_headline,
+        public_profile_bio=user.public_profile_bio,
+        public_profile_background_url=servable_profile_image_url(user.public_profile_background_url),
+        public_profile_page_background_url=servable_profile_image_url(user.public_profile_page_background_url),
+        public_profile_accent_color=user.public_profile_accent_color,
+        public_profile_page_background_color=user.public_profile_page_background_color,
+        public_profile_panel_color=user.public_profile_panel_color,
+        public_profile_text_color=user.public_profile_text_color,
+        public_profile_muted_color=getattr(user, "public_profile_muted_color", None),
+        public_profile_border_color=getattr(user, "public_profile_border_color", None),
+        public_profile_success_color=getattr(user, "public_profile_success_color", None),
+        public_profile_failure_color=getattr(user, "public_profile_failure_color", None),
+        public_profile_warning_color=getattr(user, "public_profile_warning_color", None),
+        public_profile_banner_overlay_color=getattr(user, "public_profile_banner_overlay_color", None),
+        public_profile_panel_opacity=public_profile_number(user, "public_profile_panel_opacity"),
+        public_profile_background_dim=public_profile_number(user, "public_profile_background_dim"),
+        public_profile_background_blur=public_profile_number(user, "public_profile_background_blur"),
+        public_profile_banner_height=public_profile_number(user, "public_profile_banner_height"),
+        public_profile_card_radius=public_profile_number(user, "public_profile_card_radius"),
+        public_profile_content_width=public_profile_number(user, "public_profile_content_width"),
+        public_profile_section_gap=public_profile_number(user, "public_profile_section_gap"),
+        public_profile_avatar_shape=getattr(user, "public_profile_avatar_shape", PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE) or PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE,
+        public_profile_animation_style=getattr(user, "public_profile_animation_style", PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE) or PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE,
+        public_profile_section_order=sanitize_public_section_order(getattr(user, "public_profile_section_order", PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)),
+        public_profile_show_avatar=bool(getattr(user, "public_profile_show_avatar", True)),
+        public_profile_show_banner=bool(getattr(user, "public_profile_show_banner", True)),
+        public_profile_show_bio=bool(getattr(user, "public_profile_show_bio", True)),
+        public_profile_show_stats=bool(user.public_profile_show_stats),
+        public_profile_show_topics=bool(user.public_profile_show_topics),
+        public_profile_show_recent=bool(user.public_profile_show_recent),
+        public_profile_show_weekly=bool(user.public_profile_show_weekly),
+        public_profile_show_email=bool(user.public_profile_show_email),
+        public_profile_show_role=bool(user.public_profile_show_role),
     )
 
 
@@ -2599,6 +3007,133 @@ def profile_attempt_totals(db: Session, user: User) -> tuple[int, int, int, floa
     failed_tests = tests_done - passed_tests
     success_rate = (passed_tests / tests_done * 100) if tests_done else 0.0
     return tests_done, passed_tests, failed_tests, round(success_rate, 2)
+
+
+def public_profile_metrics(db: Session, user: User) -> dict:
+    attempts = db.scalars(
+        select(Attempt)
+        .where(Attempt.user_id == user.id, Attempt.status != AttemptStatus.IN_PROGRESS.value)
+        .order_by(Attempt.ended_at.asc(), Attempt.id.asc())
+    ).all()
+    topic_map: dict[str, dict] = {}
+    scored_attempts = []
+    for attempt in attempts:
+        config = attempt.test_config
+        ended_at = attempt.ended_at or attempt.started_at
+        score_percent = 0.0 if attempt.disqualified else round((int(attempt.score or 0) / question_max_score(attempt)) * 100, 2)
+        topic_name = (config.topic_name if config else None) or "General"
+        level_name = (config.level_name if config else None) or "Assessment"
+        scored_attempts.append({
+            "attempt": attempt,
+            "topic_name": topic_name,
+            "level_name": level_name,
+            "score_percent": score_percent,
+            "ended_at": ended_at,
+        })
+        if topic_name not in topic_map:
+            topic_map[topic_name] = {
+                "topic_name": topic_name,
+                "attempts": 0,
+                "passed": 0,
+                "failed": 0,
+                "disqualified": 0,
+                "score_total": 0.0,
+                "best_score_percent": 0.0,
+                "latest_score_percent": 0.0,
+                "last_attempt_at": None,
+            }
+        item = topic_map[topic_name]
+        item["attempts"] += 1
+        item["score_total"] += score_percent
+        item["best_score_percent"] = max(float(item["best_score_percent"]), score_percent)
+        if attempt.disqualified:
+            item["disqualified"] += 1
+        elif attempt.passed:
+            item["passed"] += 1
+        else:
+            item["failed"] += 1
+        if ended_at and (item["last_attempt_at"] is None or ended_at > item["last_attempt_at"]):
+            item["last_attempt_at"] = ended_at
+            item["latest_score_percent"] = score_percent
+
+    topic_stats = []
+    for item in topic_map.values():
+        attempts_count = max(int(item["attempts"]), 1)
+        topic_stats.append(PublicProfileTopicStatOut(
+            topic_name=item["topic_name"],
+            attempts=item["attempts"],
+            passed=item["passed"],
+            failed=item["failed"],
+            disqualified=item["disqualified"],
+            avg_score_percent=round(float(item["score_total"]) / attempts_count, 2),
+            best_score_percent=round(float(item["best_score_percent"]), 2),
+            latest_score_percent=round(float(item["latest_score_percent"]), 2),
+            last_attempt_at=item["last_attempt_at"],
+        ))
+    topic_stats.sort(key=lambda item: (-item.attempts, -item.avg_score_percent, item.topic_name.lower()))
+
+    recent_results = [
+        PublicProfileRecentResultOut(
+            topic_name=item["topic_name"],
+            level_name=item["level_name"],
+            success_percent=item["score_percent"],
+            passed=bool(item["attempt"].passed and not item["attempt"].disqualified),
+            disqualified=bool(item["attempt"].disqualified),
+            ended_at=item["ended_at"],
+        )
+        for item in sorted(scored_attempts, key=lambda entry: (entry["ended_at"] or dt.datetime.min, entry["attempt"].id), reverse=True)[:8]
+    ]
+
+    today = dt.datetime.utcnow().date()
+    week_start = today - dt.timedelta(days=6)
+    weekly_buckets = {}
+    for offset in range(7):
+        date_value = week_start + dt.timedelta(days=offset)
+        weekly_buckets[date_value.isoformat()] = {
+            "date": date_value.isoformat(),
+            "attempts": 0,
+            "passed": 0,
+            "failed": 0,
+            "disqualified": 0,
+            "score_total": 0.0,
+        }
+    for item in scored_attempts:
+        ended_at = item["ended_at"]
+        if not ended_at:
+            continue
+        bucket = weekly_buckets.get(ended_at.date().isoformat())
+        if not bucket:
+            continue
+        attempt = item["attempt"]
+        bucket["attempts"] += 1
+        bucket["score_total"] += float(item["score_percent"])
+        if attempt.disqualified:
+            bucket["disqualified"] += 1
+        elif attempt.passed:
+            bucket["passed"] += 1
+        else:
+            bucket["failed"] += 1
+    weekly_activity = [
+        PublicProfileWeekOut(
+            date=bucket["date"],
+            attempts=bucket["attempts"],
+            passed=bucket["passed"],
+            failed=bucket["failed"],
+            disqualified=bucket["disqualified"],
+            avg_score_percent=round(bucket["score_total"] / bucket["attempts"], 2) if bucket["attempts"] else 0.0,
+        )
+        for bucket in weekly_buckets.values()
+    ]
+
+    scores = [float(item["score_percent"]) for item in scored_attempts]
+    return {
+        "disqualified_tests": len([item for item in attempts if item.disqualified]),
+        "average_score_percent": round(sum(scores) / len(scores), 2) if scores else 0.0,
+        "best_score_percent": round(max(scores), 2) if scores else 0.0,
+        "topic_stats": topic_stats,
+        "recent_results": recent_results,
+        "weekly_activity": weekly_activity,
+    }
 
 
 def apply_public_award_visibility(db: Session, user: User, visible: bool) -> None:
@@ -3314,6 +3849,72 @@ def ensure_schema_columns() -> None:
             connection.execute(text("ALTER TABLE users ADD COLUMN profile_picture_url VARCHAR(500)"))
         if "show_public_awards" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN show_public_awards BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "public_profile_headline" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_headline VARCHAR(160)"))
+        if "public_profile_bio" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_bio TEXT"))
+        if "public_profile_background_url" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_background_url VARCHAR(800)"))
+        if "public_profile_page_background_url" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_page_background_url VARCHAR(800)"))
+        if "public_profile_accent_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_accent_color VARCHAR(20)"))
+        if "public_profile_page_background_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_page_background_color VARCHAR(20)"))
+        if "public_profile_panel_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_panel_color VARCHAR(20)"))
+        if "public_profile_text_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_text_color VARCHAR(20)"))
+        if "public_profile_muted_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_muted_color VARCHAR(20)"))
+        if "public_profile_border_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_border_color VARCHAR(20)"))
+        if "public_profile_success_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_success_color VARCHAR(20)"))
+        if "public_profile_failure_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_failure_color VARCHAR(20)"))
+        if "public_profile_warning_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_warning_color VARCHAR(20)"))
+        if "public_profile_banner_overlay_color" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_banner_overlay_color VARCHAR(20)"))
+        if "public_profile_panel_opacity" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_panel_opacity INTEGER NOT NULL DEFAULT 94"))
+        if "public_profile_background_dim" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_background_dim INTEGER NOT NULL DEFAULT 60"))
+        if "public_profile_background_blur" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_background_blur INTEGER NOT NULL DEFAULT 0"))
+        if "public_profile_banner_height" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_banner_height INTEGER NOT NULL DEFAULT 160"))
+        if "public_profile_card_radius" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_card_radius INTEGER NOT NULL DEFAULT 8"))
+        if "public_profile_content_width" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_content_width INTEGER NOT NULL DEFAULT 1120"))
+        if "public_profile_section_gap" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_section_gap INTEGER NOT NULL DEFAULT 18"))
+        if "public_profile_avatar_shape" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_avatar_shape VARCHAR(20) NOT NULL DEFAULT 'circle'"))
+        if "public_profile_animation_style" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_animation_style VARCHAR(20) NOT NULL DEFAULT 'none'"))
+        if "public_profile_section_order" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_section_order VARCHAR(240) NOT NULL DEFAULT 'stats,topics,weekly,recent,achievements'"))
+        if "public_profile_show_avatar" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_avatar BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_banner" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_banner BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_bio" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_bio BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_stats" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_stats BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_topics" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_topics BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_recent" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_recent BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_weekly" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_weekly BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_email" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_email BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "public_profile_show_role" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_role BOOLEAN NOT NULL DEFAULT TRUE"))
         if "questions_per_attempt" not in config_columns:
             connection.execute(text("ALTER TABLE test_configs ADD COLUMN questions_per_attempt INTEGER NOT NULL DEFAULT 0"))
         if "shuffle_options" not in config_columns:
@@ -5745,11 +6346,7 @@ def profile_me(
 def account_settings(
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    return AccountSettingsOut(
-        profile_public=bool(current_user.profile_public),
-        profile_picture_url=current_user.profile_picture_url,
-        show_public_awards=bool(current_user.show_public_awards),
-    )
+    return serialize_account_settings(current_user)
 
 
 @app.patch("/account/settings", response_model=AccountSettingsOut)
@@ -5767,13 +6364,81 @@ def update_account_settings(
         current_user.profile_picture_url = profile_picture_url
     if "show_public_awards" in payload.model_fields_set:
         apply_public_award_visibility(db, current_user, bool(payload.show_public_awards))
+    if "public_profile_headline" in payload.model_fields_set:
+        current_user.public_profile_headline = clean_public_text(payload.public_profile_headline)
+    if "public_profile_bio" in payload.model_fields_set:
+        current_user.public_profile_bio = clean_public_text(payload.public_profile_bio)
+    if "public_profile_background_url" in payload.model_fields_set:
+        background_url = sanitize_public_profile_image_url(payload.public_profile_background_url)
+        if background_url != current_user.public_profile_background_url:
+            remove_local_profile_picture(current_user.public_profile_background_url)
+        current_user.public_profile_background_url = background_url
+    if "public_profile_page_background_url" in payload.model_fields_set:
+        page_background_url = sanitize_public_profile_image_url(payload.public_profile_page_background_url)
+        if page_background_url != current_user.public_profile_page_background_url:
+            remove_local_profile_picture(current_user.public_profile_page_background_url)
+        current_user.public_profile_page_background_url = page_background_url
+    if "public_profile_accent_color" in payload.model_fields_set:
+        current_user.public_profile_accent_color = sanitize_public_accent_color(payload.public_profile_accent_color)
+    if "public_profile_page_background_color" in payload.model_fields_set:
+        current_user.public_profile_page_background_color = sanitize_public_color(payload.public_profile_page_background_color, "Page background color")
+    if "public_profile_panel_color" in payload.model_fields_set:
+        current_user.public_profile_panel_color = sanitize_public_color(payload.public_profile_panel_color, "Panel color")
+    if "public_profile_text_color" in payload.model_fields_set:
+        current_user.public_profile_text_color = sanitize_public_color(payload.public_profile_text_color, "Text color")
+    if "public_profile_muted_color" in payload.model_fields_set:
+        current_user.public_profile_muted_color = sanitize_public_color(payload.public_profile_muted_color, "Muted text color")
+    if "public_profile_border_color" in payload.model_fields_set:
+        current_user.public_profile_border_color = sanitize_public_color(payload.public_profile_border_color, "Border color")
+    if "public_profile_success_color" in payload.model_fields_set:
+        current_user.public_profile_success_color = sanitize_public_color(payload.public_profile_success_color, "Success color")
+    if "public_profile_failure_color" in payload.model_fields_set:
+        current_user.public_profile_failure_color = sanitize_public_color(payload.public_profile_failure_color, "Failure color")
+    if "public_profile_warning_color" in payload.model_fields_set:
+        current_user.public_profile_warning_color = sanitize_public_color(payload.public_profile_warning_color, "Warning color")
+    if "public_profile_banner_overlay_color" in payload.model_fields_set:
+        current_user.public_profile_banner_overlay_color = sanitize_public_color(payload.public_profile_banner_overlay_color, "Banner overlay color")
+    if "public_profile_panel_opacity" in payload.model_fields_set:
+        current_user.public_profile_panel_opacity = sanitize_public_profile_int(payload.public_profile_panel_opacity, "Panel opacity", 55, 100) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    if "public_profile_background_dim" in payload.model_fields_set:
+        current_user.public_profile_background_dim = sanitize_public_profile_int(payload.public_profile_background_dim, "Background dim", 0, 90) or 0
+    if "public_profile_background_blur" in payload.model_fields_set:
+        current_user.public_profile_background_blur = sanitize_public_profile_int(payload.public_profile_background_blur, "Background blur", 0, 20) or 0
+    if "public_profile_banner_height" in payload.model_fields_set:
+        current_user.public_profile_banner_height = sanitize_public_profile_int(payload.public_profile_banner_height, "Banner height", 80, 320) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    if "public_profile_card_radius" in payload.model_fields_set:
+        current_user.public_profile_card_radius = sanitize_public_profile_int(payload.public_profile_card_radius, "Card radius", 0, 20) or 0
+    if "public_profile_content_width" in payload.model_fields_set:
+        current_user.public_profile_content_width = sanitize_public_profile_int(payload.public_profile_content_width, "Content width", 760, 1400) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]
+    if "public_profile_section_gap" in payload.model_fields_set:
+        current_user.public_profile_section_gap = sanitize_public_profile_int(payload.public_profile_section_gap, "Section gap", 8, 32) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]
+    if "public_profile_avatar_shape" in payload.model_fields_set:
+        current_user.public_profile_avatar_shape = sanitize_public_avatar_shape(payload.public_profile_avatar_shape)
+    if "public_profile_animation_style" in payload.model_fields_set:
+        current_user.public_profile_animation_style = sanitize_public_animation_style(payload.public_profile_animation_style)
+    if "public_profile_section_order" in payload.model_fields_set:
+        current_user.public_profile_section_order = sanitize_public_section_order(payload.public_profile_section_order)
+    if "public_profile_show_avatar" in payload.model_fields_set:
+        current_user.public_profile_show_avatar = bool(payload.public_profile_show_avatar)
+    if "public_profile_show_banner" in payload.model_fields_set:
+        current_user.public_profile_show_banner = bool(payload.public_profile_show_banner)
+    if "public_profile_show_bio" in payload.model_fields_set:
+        current_user.public_profile_show_bio = bool(payload.public_profile_show_bio)
+    if "public_profile_show_stats" in payload.model_fields_set:
+        current_user.public_profile_show_stats = bool(payload.public_profile_show_stats)
+    if "public_profile_show_topics" in payload.model_fields_set:
+        current_user.public_profile_show_topics = bool(payload.public_profile_show_topics)
+    if "public_profile_show_recent" in payload.model_fields_set:
+        current_user.public_profile_show_recent = bool(payload.public_profile_show_recent)
+    if "public_profile_show_weekly" in payload.model_fields_set:
+        current_user.public_profile_show_weekly = bool(payload.public_profile_show_weekly)
+    if "public_profile_show_email" in payload.model_fields_set:
+        current_user.public_profile_show_email = bool(payload.public_profile_show_email)
+    if "public_profile_show_role" in payload.model_fields_set:
+        current_user.public_profile_show_role = bool(payload.public_profile_show_role)
     db.commit()
     db.refresh(current_user)
-    return AccountSettingsOut(
-        profile_public=bool(current_user.profile_public),
-        profile_picture_url=current_user.profile_picture_url,
-        show_public_awards=bool(current_user.show_public_awards),
-    )
+    return serialize_account_settings(current_user)
 
 
 @app.post("/account/profile-picture", response_model=AccountSettingsOut)
@@ -5796,11 +6461,53 @@ async def upload_account_profile_picture(
     current_user.profile_picture_url = f"{PROFILE_PICTURE_WEB_PREFIX}{filename}"
     db.commit()
     db.refresh(current_user)
-    return AccountSettingsOut(
-        profile_public=bool(current_user.profile_public),
-        profile_picture_url=current_user.profile_picture_url,
-        show_public_awards=bool(current_user.show_public_awards),
-    )
+    return serialize_account_settings(current_user)
+
+
+@app.post("/account/profile-background", response_model=AccountSettingsOut)
+async def upload_account_profile_background(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    file: UploadFile = File(...),
+):
+    content = await file.read()
+    extension = validate_profile_picture_upload(content, file.content_type or "")
+    os.makedirs(PROFILE_PICTURE_DIR, exist_ok=True)
+    filename = f"user_{current_user.id}_background_{secrets.token_hex(8)}.{extension}"
+    directory = os.path.abspath(PROFILE_PICTURE_DIR)
+    path = os.path.abspath(os.path.join(directory, filename))
+    if not path.startswith(f"{directory}{os.sep}"):
+        raise HTTPException(status_code=400, detail="Profile background path is not valid.")
+    with open(path, "wb") as handle:
+        handle.write(content)
+    remove_local_profile_picture(current_user.public_profile_background_url)
+    current_user.public_profile_background_url = f"{PROFILE_PICTURE_WEB_PREFIX}{filename}"
+    db.commit()
+    db.refresh(current_user)
+    return serialize_account_settings(current_user)
+
+
+@app.post("/account/profile-page-background", response_model=AccountSettingsOut)
+async def upload_account_profile_page_background(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    file: UploadFile = File(...),
+):
+    content = await file.read()
+    extension = validate_profile_picture_upload(content, file.content_type or "")
+    os.makedirs(PROFILE_PICTURE_DIR, exist_ok=True)
+    filename = f"user_{current_user.id}_page_background_{secrets.token_hex(8)}.{extension}"
+    directory = os.path.abspath(PROFILE_PICTURE_DIR)
+    path = os.path.abspath(os.path.join(directory, filename))
+    if not path.startswith(f"{directory}{os.sep}"):
+        raise HTTPException(status_code=400, detail="Profile page background path is not valid.")
+    with open(path, "wb") as handle:
+        handle.write(content)
+    remove_local_profile_picture(current_user.public_profile_page_background_url)
+    current_user.public_profile_page_background_url = f"{PROFILE_PICTURE_WEB_PREFIX}{filename}"
+    db.commit()
+    db.refresh(current_user)
+    return serialize_account_settings(current_user)
 
 
 @app.get("/profiles/{username}", response_model=PublicProfileOut)
@@ -5814,7 +6521,7 @@ def public_profile(username: str, db: Annotated[Session, Depends(get_db)]):
     if not user.profile_public:
         return PublicProfileOut(
             username=user.username,
-            profile_picture_url=user.profile_picture_url,
+            profile_picture_url=servable_profile_image_url(user.profile_picture_url),
             profile_public=False,
             message="User profile is private.",
         )
@@ -5827,15 +6534,57 @@ def public_profile(username: str, db: Annotated[Session, Depends(get_db)]):
             .where(Award.user_id == user.id, Award.public_visible.is_(True))
             .order_by(Award.issued_at.desc(), Award.id.desc())
         ).all()
+    metrics = public_profile_metrics(db, user)
     return PublicProfileOut(
         username=user.username,
-        profile_picture_url=user.profile_picture_url,
+        email=user.email if user.public_profile_show_email else None,
+        role=UserRole(user.role) if user.public_profile_show_role else None,
+        profile_picture_url=servable_profile_image_url(user.profile_picture_url) if user.public_profile_show_avatar else None,
         profile_public=True,
         show_public_awards=bool(user.show_public_awards),
+        public_profile_headline=user.public_profile_headline,
+        public_profile_bio=user.public_profile_bio if user.public_profile_show_bio else None,
+        public_profile_background_url=servable_profile_image_url(user.public_profile_background_url) if user.public_profile_show_banner else None,
+        public_profile_page_background_url=servable_profile_image_url(user.public_profile_page_background_url),
+        public_profile_accent_color=user.public_profile_accent_color,
+        public_profile_page_background_color=user.public_profile_page_background_color,
+        public_profile_panel_color=user.public_profile_panel_color,
+        public_profile_text_color=user.public_profile_text_color,
+        public_profile_muted_color=getattr(user, "public_profile_muted_color", None),
+        public_profile_border_color=getattr(user, "public_profile_border_color", None),
+        public_profile_success_color=getattr(user, "public_profile_success_color", None),
+        public_profile_failure_color=getattr(user, "public_profile_failure_color", None),
+        public_profile_warning_color=getattr(user, "public_profile_warning_color", None),
+        public_profile_banner_overlay_color=getattr(user, "public_profile_banner_overlay_color", None),
+        public_profile_panel_opacity=public_profile_number(user, "public_profile_panel_opacity"),
+        public_profile_background_dim=public_profile_number(user, "public_profile_background_dim"),
+        public_profile_background_blur=public_profile_number(user, "public_profile_background_blur"),
+        public_profile_banner_height=public_profile_number(user, "public_profile_banner_height"),
+        public_profile_card_radius=public_profile_number(user, "public_profile_card_radius"),
+        public_profile_content_width=public_profile_number(user, "public_profile_content_width"),
+        public_profile_section_gap=public_profile_number(user, "public_profile_section_gap"),
+        public_profile_avatar_shape=getattr(user, "public_profile_avatar_shape", PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE) or PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE,
+        public_profile_animation_style=getattr(user, "public_profile_animation_style", PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE) or PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE,
+        public_profile_section_order=sanitize_public_section_order(getattr(user, "public_profile_section_order", PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)),
+        public_profile_show_avatar=bool(user.public_profile_show_avatar),
+        public_profile_show_banner=bool(user.public_profile_show_banner),
+        public_profile_show_bio=bool(user.public_profile_show_bio),
+        public_profile_show_stats=bool(user.public_profile_show_stats),
+        public_profile_show_topics=bool(user.public_profile_show_topics),
+        public_profile_show_recent=bool(user.public_profile_show_recent),
+        public_profile_show_weekly=bool(user.public_profile_show_weekly),
+        public_profile_show_email=bool(user.public_profile_show_email),
+        public_profile_show_role=bool(user.public_profile_show_role),
         tests_done=tests_done,
         passed_tests=passed_tests,
         failed_tests=failed_tests,
+        disqualified_tests=metrics["disqualified_tests"],
         success_rate_percent=success_rate,
+        average_score_percent=metrics["average_score_percent"],
+        best_score_percent=metrics["best_score_percent"],
+        topic_stats=metrics["topic_stats"],
+        recent_results=metrics["recent_results"],
+        weekly_activity=metrics["weekly_activity"],
         awards=[serialize_award(award) for award in awards],
     )
 

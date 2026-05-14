@@ -20,7 +20,7 @@
     </script>
     <link rel="icon" href="/favicon.ico" type="image/svg+xml">
     <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
-    <link rel="stylesheet" href="/static/vue-style.css?v={{ static_version|default('20260511-frontend-2', true) }}">
+    <link rel="stylesheet" href="/static/vue-style.css?v={{ static_version|default('20260514-animations-1', true) }}">
     <script>window.PLATFORM_API_URL = {{ api_base_url|tojson }};</script>
 </head>
 <body>
@@ -105,7 +105,17 @@
             </div>
         </header>
 
-        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'dashboard-main': authenticated && view==='dashboard', 'profile-main': view==='profile' || view==='settings' || view==='publicProfile', 'test-main': authenticated && (view==='test' || view==='course') }]">
+        <div v-if="notifications.length" class="notification-stack" role="status" aria-live="polite">
+            <div v-for="notice in notifications" :key="notice.id" :data-notice-id="notice.id" :class="['system-toast', notice.type]">
+                <i :class="['bi', notice.type === 'success' ? 'bi-check-circle' : 'bi-exclamation-triangle']" aria-hidden="true"></i>
+                <span>{{ notice.message }}</span>
+                <button type="button" @click="dismissNotification(notice.id)" aria-label="Dismiss notification">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+
+        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'admin-catalog-collapsed': view==='admin' && isAdmin && admin.catalogCollapsed, 'dashboard-main': authenticated && view==='dashboard', 'profile-main': view==='profile' || view==='settings' || view==='publicProfile', 'test-main': authenticated && (view==='test' || view==='course'), 'active-test-main': authenticated && view==='test' }]">
             <div v-if="booting" class="state-card">Loading...</div>
 
             <section v-else-if="!authenticated && view !== 'publicProfile'" class="auth-wrap">
@@ -130,7 +140,6 @@
                     </div>
                     <div class="auth-card">
                         <h1>Sign in</h1>
-                        <div v-if="error" class="alert error">{{ error }}</div>
                         <label>Username or Email</label>
                         <input v-model.trim="login.username" type="text" placeholder="Enter username or email">
                         <label>Password</label>
@@ -141,9 +150,6 @@
             </section>
 
             <section v-else>
-                <div v-if="success" class="alert success">{{ success }}</div>
-                <div v-if="error" class="alert error">{{ error }}</div>
-
                 <section v-if="view==='dashboard'" class="dashboard-view">
                     <div class="dashboard-grid">
                     <aside class="left-col">
@@ -1372,13 +1378,23 @@
 
                 <section v-else-if="view==='admin' && isAdmin" class="admin-layout">
                     <aside class="admin-sidebar">
-                        <div class="admin-brand">Learning Platform</div>
+                        <button
+                            class="admin-rail-toggle"
+                            type="button"
+                            @click="toggleAdminCatalog"
+                            :aria-expanded="admin.catalogCollapsed ? 'false' : 'true'"
+                            :aria-label="admin.catalogCollapsed ? 'Open admin sidebar' : 'Collapse admin sidebar'"
+                            :title="admin.catalogCollapsed ? 'Open sidebar' : 'Collapse sidebar'"
+                        >
+                            <i :class="['bi', admin.catalogCollapsed ? 'bi-chevron-bar-right' : 'bi-chevron-bar-left']" aria-hidden="true"></i>
+                        </button>
                         <nav class="admin-nav">
                             <button
                                 class="admin-nav-btn"
                                 :class="{ active: admin.activeTab === 'tests' }"
                                 @click="selectAdminTab('tests')"
                                 :disabled="busy"
+                                aria-label="Assessments"
                                 title="Test Manager"
                             >
                                 <i class="bi bi-journal-check icon" aria-hidden="true"></i>
@@ -1389,6 +1405,7 @@
                                 :class="{ active: admin.activeTab === 'courses' }"
                                 @click="selectAdminTab('courses')"
                                 :disabled="busy"
+                                aria-label="Courses"
                                 title="Course Builder"
                             >
                                 <i class="bi bi-collection-play icon" aria-hidden="true"></i>
@@ -1399,6 +1416,7 @@
                                 :class="{ active: admin.activeTab === 'users' }"
                                 @click="selectAdminTab('users')"
                                 :disabled="busy"
+                                aria-label="Users"
                                 title="User Manager"
                             >
                                 <i class="bi bi-people icon" aria-hidden="true"></i>
@@ -1409,6 +1427,7 @@
                                 :class="{ active: admin.activeTab === 'analytics' }"
                                 @click="selectAdminTab('analytics')"
                                 :disabled="busy"
+                                aria-label="Analytics"
                                 title="Question Analytics"
                             >
                                 <i class="bi bi-bar-chart-line icon" aria-hidden="true"></i>
@@ -1419,6 +1438,7 @@
                                 :class="{ active: admin.activeTab === 'assignments' }"
                                 @click="selectAdminTab('assignments')"
                                 :disabled="busy"
+                                aria-label="Assignments"
                                 title="Assignments"
                             >
                                 <i class="bi bi-calendar-check icon" aria-hidden="true"></i>
@@ -1427,7 +1447,7 @@
                         </nav>
                     </aside>
 
-                    <aside class="panel admin-catalog">
+                    <aside v-show="!admin.catalogCollapsed" class="panel admin-catalog">
                         <div class="section-head">
                             <h3>{{ admin.activeTab === 'courses' ? 'Courses' : (admin.activeTab === 'tests' || admin.activeTab === 'analytics' || admin.activeTab === 'assignments' ? 'Assessments' : 'Users') }}</h3>
                             <span class="small muted" v-if="admin.activeTab === 'tests'">{{ filteredAdminTestConfigs.length }}</span>
@@ -1617,259 +1637,99 @@
                                     <div>
                                         <h2>{{ activeAdminCourse?.title || 'Course Editor' }}</h2>
                                         <span class="small muted">
-                                            {{ activeAdminCourseChapters.length }} chapters | {{ activeAdminCourseBlocks.length }} content items
+                                            {{ activeAdminCourseChapters.length }} chapters | {{ activeAdminCourseBlocks.length }} content items | {{ activeAdminCourse.required_block_count || 0 }} required
                                         </span>
+                                        <div class="course-builder-badges" aria-label="Course status">
+                                            <span :class="['admin-state-badge', activeAdminCourse.status === 'published' ? 'active' : 'inactive']">
+                                                {{ activeAdminCourse.status }}
+                                            </span>
+                                            <span class="course-meta-badge">{{ courseVisibilityLabel(activeAdminCourse.visibility) }}</span>
+                                            <span class="course-meta-badge">{{ activeAdminCourse.xp_reward }} XP</span>
+                                        </div>
                                     </div>
                                     <div class="admin-test-card-actions">
-                                        <button class="btn secondary small" type="button" @click="openEditCourseModal(activeAdminCourse)" :disabled="busy || !activeAdminCourse">
+                                        <button class="btn secondary small" type="button" @click="openCourseChapterCreateModal" :disabled="busy || !activeAdminCourse" aria-label="Add chapter" title="Add chapter">
+                                            <i class="bi bi-folder-plus icon" aria-hidden="true"></i>
+                                            <span>Add Chapter</span>
+                                        </button>
+                                        <button class="btn secondary small" type="button" @click="openEditCourseModal(activeAdminCourse)" :disabled="busy || !activeAdminCourse" aria-label="Edit course" title="Edit course">
                                             <i class="bi bi-pencil-square icon" aria-hidden="true"></i>
                                             <span>Edit Course</span>
                                         </button>
-                                        <button class="btn secondary small" type="button" @click="publishCourse" :disabled="busy || !activeAdminCourse || !activeAdminCourseBlocks.length">
+                                        <button class="btn secondary small" type="button" @click="publishCourse" :disabled="busy || !activeAdminCourse || !activeAdminCourseBlocks.length" aria-label="Publish course" title="Publish course">
                                             <i class="bi bi-upload icon" aria-hidden="true"></i>
                                             <span>Publish</span>
                                         </button>
-                                        <button class="btn secondary small" type="button" @click="createCourseAssignment" :disabled="busy || !activeAdminCourse">
+                                        <button class="btn secondary small" type="button" @click="createCourseAssignment" :disabled="busy || !activeAdminCourse" aria-label="Assign course" title="Assign course">
                                             <i class="bi bi-calendar-plus icon" aria-hidden="true"></i>
                                             <span>Assign</span>
                                         </button>
                                     </div>
                                 </div>
 
+                                <div class="course-builder-workbench">
                                 <section class="course-structure-panel course-structure-workspace">
-                                    <div class="course-builder-add-row chapter-add-row">
-                                        <input v-model.trim="admin.chapterForm.title" placeholder="New chapter">
-                                        <button class="btn primary small" type="button" @click="saveCourseChapter" :disabled="busy || !admin.chapterForm.title">
-                                            <i class="bi bi-folder-plus icon" aria-hidden="true"></i>
-                                            <span>Add Chapter</span>
-                                        </button>
-                                    </div>
-
                                     <div v-if="!activeAdminCourseChapters.length" class="empty small">No chapters yet.</div>
-                                    <div v-else class="course-admin-structure">
-                                        <details v-for="chapter in activeAdminCourseChapters" :key="chapter.id" class="course-chapter-row" open>
+                                    <div v-else class="course-admin-structure" data-sortable-kind="course-chapters">
+                                        <details v-for="chapter in activeAdminCourseChapters" :key="chapter.id" class="course-chapter-row" :data-chapter-id="chapter.id" open>
                                             <summary class="course-disclosure-summary">
+                                                <span class="course-drag-handle chapter-drag-handle" title="Drag chapter" aria-hidden="true">
+                                                    <i class="bi bi-grip-vertical" aria-hidden="true"></i>
+                                                </span>
                                                 <i class="bi bi-chevron-down course-disclosure-chevron" aria-hidden="true"></i>
                                                 <span class="course-disclosure-title">{{ chapter.title }}</span>
                                                 <span class="course-disclosure-meta">{{ (chapter.sections || []).length }} sections | {{ courseChapterContentCount(chapter) }} items</span>
+                                                <span class="course-disclosure-actions">
+                                                    <button class="admin-catalog-action-btn" type="button" @click.stop.prevent="openCourseSectionCreateModal(chapter)" :disabled="busy" aria-label="Add section" title="Add section">
+                                                        <i class="bi bi-folder-plus icon" aria-hidden="true"></i>
+                                                    </button>
+                                                    <button class="admin-catalog-action-btn" type="button" @click.stop.prevent="openCourseChapterEditModal(chapter)" :disabled="busy" aria-label="Edit chapter" title="Edit chapter">
+                                                        <i class="bi bi-pencil-square icon" aria-hidden="true"></i>
+                                                    </button>
+                                                </span>
                                             </summary>
 
-                                            <div class="course-chapter-body">
-                                                <div class="course-inline-edit-row">
-                                                    <strong>Edit Chapter</strong>
-                                                    <input v-model.trim="chapter.title" placeholder="Chapter title">
-                                                    <input v-model.number="chapter.position" type="number" min="1" placeholder="Order">
-                                                    <button class="btn secondary small" type="button" @click="updateCourseChapter(chapter)" :disabled="busy || !chapter.title">Save Chapter</button>
-                                                </div>
-
-                                                <div class="course-builder-add-row">
-                                                    <input v-model.trim="chapter.new_section_title" placeholder="New section">
-                                                    <button class="btn secondary small" type="button" @click="saveCourseSectionForChapter(chapter)" :disabled="busy || !chapter.new_section_title">Add Section</button>
-                                                </div>
-
+                                            <div class="course-chapter-body" :data-chapter-id="chapter.id" data-sortable-kind="course-sections">
                                                 <div v-if="!(chapter.sections || []).length" class="empty small">No sections in this chapter.</div>
-                                                <details v-for="section in (chapter.sections || [])" :key="section.id" class="course-section-row" open>
+                                                <details v-for="section in (chapter.sections || [])" :key="section.id" class="course-section-row" :data-section-id="section.id" open>
                                                     <summary class="course-disclosure-summary section-summary">
+                                                        <span class="course-drag-handle section-drag-handle" title="Drag section" aria-hidden="true">
+                                                            <i class="bi bi-grip-vertical" aria-hidden="true"></i>
+                                                        </span>
                                                         <i class="bi bi-chevron-down course-disclosure-chevron" aria-hidden="true"></i>
                                                         <span class="course-disclosure-title">{{ section.title }}</span>
                                                         <span class="course-disclosure-meta">{{ courseSectionContentCount(section) }} content items</span>
+                                                        <span class="course-disclosure-actions">
+                                                            <button class="admin-catalog-action-btn" type="button" @click.stop.prevent="startCourseContentItem(section, 'rich_text')" :disabled="busy" aria-label="Add lesson" title="Add lesson">
+                                                                <i class="bi bi-text-paragraph icon" aria-hidden="true"></i>
+                                                            </button>
+                                                            <button class="admin-catalog-action-btn" type="button" @click.stop.prevent="startCourseContentItem(section, 'video')" :disabled="busy" aria-label="Add media" title="Add media">
+                                                                <i class="bi bi-play-btn icon" aria-hidden="true"></i>
+                                                            </button>
+                                                            <button class="admin-catalog-action-btn" type="button" @click.stop.prevent="startCourseContentItem(section, 'assessment')" :disabled="busy" aria-label="Add check" title="Add check">
+                                                                <i class="bi bi-ui-checks icon" aria-hidden="true"></i>
+                                                            </button>
+                                                            <button class="admin-catalog-action-btn" type="button" @click.stop.prevent="openCourseSectionEditModal(section)" :disabled="busy" aria-label="Edit section" title="Edit section">
+                                                                <i class="bi bi-pencil-square icon" aria-hidden="true"></i>
+                                                            </button>
+                                                        </span>
                                                     </summary>
 
-                                                    <div class="course-section-body">
-                                                        <div class="course-inline-edit-row">
-                                                            <strong>Edit Section</strong>
-                                                            <input v-model.trim="section.title" placeholder="Section title">
-                                                            <input v-model.number="section.position" type="number" min="1" placeholder="Order">
-                                                            <button class="btn secondary small" type="button" @click="updateCourseSection(section)" :disabled="busy || !section.title">Save Section</button>
-                                                        </div>
-
-                                                        <div class="course-section-actions">
-                                                            <button type="button" class="btn secondary tiny" @click="startCourseContentItem(section, 'rich_text')" :disabled="busy">
-                                                                <i class="bi bi-text-paragraph icon" aria-hidden="true"></i>
-                                                                <span>Lesson</span>
-                                                            </button>
-                                                            <button type="button" class="btn secondary tiny" @click="startCourseContentItem(section, 'video')" :disabled="busy">
-                                                                <i class="bi bi-play-btn icon" aria-hidden="true"></i>
-                                                                <span>Media</span>
-                                                            </button>
-                                                            <button type="button" class="btn secondary tiny" @click="startCourseContentItem(section, 'assessment')" :disabled="busy">
-                                                                <i class="bi bi-ui-checks icon" aria-hidden="true"></i>
-                                                                <span>Check</span>
-                                                            </button>
-                                                        </div>
-
-                                                        <div v-if="isCourseBlockDraftForSection(section)" class="course-inline-editor new-item">
-                                                            <div class="course-inline-editor-head">
-                                                                <strong>New Content Item</strong>
-                                                                <button class="btn secondary small" type="button" @click="resetCourseBlockForm" :disabled="busy">Cancel</button>
-                                                            </div>
-                                                            <label class="admin-field">
-                                                                <span>Title</span>
-                                                                <input v-model.trim="admin.courseBlockForm.title" placeholder="Lesson, media, or check title">
-                                                            </label>
-                                                            <div class="assignment-field-grid">
-                                                                <label class="admin-field">
-                                                                    <span>Content Kind</span>
-                                                                    <select v-model="admin.courseBlockForm.block_type">
-                                                                        <option value="rich_text">Lesson text</option>
-                                                                        <option value="image">Image</option>
-                                                                        <option value="video">Video</option>
-                                                                        <option value="file">Download</option>
-                                                                        <option value="link">External link</option>
-                                                                        <option value="assessment">Assessment check</option>
-                                                                    </select>
-                                                                </label>
-                                                                <label class="admin-field">
-                                                                    <span>XP</span>
-                                                                    <input v-model.number="admin.courseBlockForm.xp_reward" type="number" min="0">
-                                                                </label>
-                                                            </div>
-                                                            <div v-if="admin.courseBlockForm.block_type === 'rich_text'" class="editor-shell">
-                                                                <div class="editor-toolbar">
-                                                                    <button type="button" @click="document.execCommand('bold')" title="Bold"><i class="bi bi-type-bold"></i></button>
-                                                                    <button type="button" @click="document.execCommand('italic')" title="Italic"><i class="bi bi-type-italic"></i></button>
-                                                                    <button type="button" @click="document.execCommand('insertUnorderedList')" title="Bullets"><i class="bi bi-list-ul"></i></button>
-                                                                </div>
-                                                                <textarea v-model="admin.courseBlockForm.content_html" rows="7" placeholder="Write lesson text here"></textarea>
-                                                            </div>
-                                                            <template v-if="['image','video','file'].includes(admin.courseBlockForm.block_type)">
-                                                                <label class="admin-field">
-                                                                    <span>Upload</span>
-                                                                    <input type="file" @change="uploadCourseAsset" :disabled="admin.courseAssetUploading">
-                                                                </label>
-                                                                <div v-if="admin.courseBlockForm.asset_label" class="small muted">Uploaded: {{ admin.courseBlockForm.asset_label }}</div>
-                                                            </template>
-                                                            <label v-if="admin.courseBlockForm.block_type !== 'rich_text' && admin.courseBlockForm.block_type !== 'assessment'" class="admin-field">
-                                                                <span>URL</span>
-                                                                <input v-model.trim="admin.courseBlockForm.external_url" placeholder="https://...">
-                                                            </label>
-                                                            <template v-if="admin.courseBlockForm.block_type === 'assessment'">
-                                                                <label class="admin-field">
-                                                                    <span>Assessment</span>
-                                                                    <select v-model.number="admin.courseBlockForm.test_config_id">
-                                                                        <option value="0">Select assessment</option>
-                                                                        <option v-for="cfg in admin.test_configs" :key="cfg.id" :value="cfg.id">
-                                                                            {{ cfg.topic_name }} - {{ cfg.level_name }}
-                                                                        </option>
-                                                                    </select>
-                                                                </label>
-                                                                <label class="admin-field">
-                                                                    <span>Availability</span>
-                                                                    <select v-model="admin.courseBlockForm.gate_type">
-                                                                        <option value="pre_test">Pre-test</option>
-                                                                        <option value="inline">In section</option>
-                                                                        <option value="final">Final</option>
-                                                                        <option value="after_completion">After course completion</option>
-                                                                    </select>
-                                                                </label>
-                                                            </template>
-                                                            <div class="assignment-toggle-row">
-                                                                <label class="settings-toggle">
-                                                                    <input v-model="admin.courseBlockForm.required" type="checkbox">
-                                                                    <span class="toggle-track" aria-hidden="true"><span></span></span>
-                                                                    <span class="toggle-copy"><strong>Required</strong></span>
-                                                                </label>
-                                                                <label class="admin-field">
-                                                                    <span>Completion %</span>
-                                                                    <input v-model.number="admin.courseBlockForm.completion_threshold_percent" type="number" min="1" max="100">
-                                                                </label>
-                                                            </div>
-                                                            <div class="admin-modal-actions">
-                                                                <button class="btn primary" type="button" @click="saveCourseBlock" :disabled="busy">Save Item</button>
-                                                            </div>
-                                                        </div>
-
-                                                        <div v-if="!(section.blocks || []).length && !isCourseBlockDraftForSection(section)" class="empty small">No content items yet.</div>
-                                                        <div v-for="block in (section.blocks || [])" :key="block.id" class="course-content-item">
-                                                            <button type="button" class="course-content-toggle" @click="isCourseBlockEditing(block) ? resetCourseBlockForm() : editCourseBlock(block)">
-                                                                <i :class="['bi', isCourseBlockEditing(block) ? 'bi-chevron-down' : 'bi-chevron-right', 'course-disclosure-chevron']" aria-hidden="true"></i>
+                                                    <div class="course-section-body" :data-section-id="section.id" data-sortable-kind="course-blocks">
+                                                        <div v-if="!(section.blocks || []).length" class="empty small">No content items yet.</div>
+                                                        <div v-for="block in (section.blocks || [])" :key="block.id" class="course-content-item" :data-block-id="block.id">
+                                                            <span class="course-drag-handle course-block-drag-handle" title="Drag content item" aria-hidden="true">
+                                                                <i class="bi bi-grip-vertical" aria-hidden="true"></i>
+                                                            </span>
+                                                            <button type="button" class="course-content-toggle" :class="{ active: isCoursePreviewBlock(block) }" @click="selectCoursePreviewBlock(block)" :aria-label="`Preview ${block.title}`" :title="`Preview ${block.title}`">
                                                                 <i :class="['bi', courseBlockIcon(block)]" aria-hidden="true"></i>
                                                                 <span>{{ block.title }}</span>
                                                                 <small>{{ courseBlockKindLabel(block) }}</small>
-                                                                <small v-if="block.required">Required</small>
+                                                                <small>{{ courseBlockRequirementLabel(block) }}</small>
                                                             </button>
-
-                                                            <div v-if="isCourseBlockEditing(block)" class="course-inline-editor">
-                                                                <div class="course-inline-editor-head">
-                                                                    <strong>Edit Content Item</strong>
-                                                                    <button class="btn danger small" type="button" @click="deleteCourseBlock(block)" :disabled="busy">Delete</button>
-                                                                </div>
-                                                                <label class="admin-field">
-                                                                    <span>Title</span>
-                                                                    <input v-model.trim="admin.courseBlockForm.title">
-                                                                </label>
-                                                                <div class="assignment-field-grid">
-                                                                    <label class="admin-field">
-                                                                        <span>Content Kind</span>
-                                                                        <select v-model="admin.courseBlockForm.block_type">
-                                                                            <option value="rich_text">Lesson text</option>
-                                                                            <option value="image">Image</option>
-                                                                            <option value="video">Video</option>
-                                                                            <option value="file">Download</option>
-                                                                            <option value="link">External link</option>
-                                                                            <option value="assessment">Assessment check</option>
-                                                                        </select>
-                                                                    </label>
-                                                                    <label class="admin-field">
-                                                                        <span>XP</span>
-                                                                        <input v-model.number="admin.courseBlockForm.xp_reward" type="number" min="0">
-                                                                    </label>
-                                                                </div>
-                                                                <div v-if="admin.courseBlockForm.block_type === 'rich_text'" class="editor-shell">
-                                                                    <div class="editor-toolbar">
-                                                                        <button type="button" @click="document.execCommand('bold')" title="Bold"><i class="bi bi-type-bold"></i></button>
-                                                                        <button type="button" @click="document.execCommand('italic')" title="Italic"><i class="bi bi-type-italic"></i></button>
-                                                                        <button type="button" @click="document.execCommand('insertUnorderedList')" title="Bullets"><i class="bi bi-list-ul"></i></button>
-                                                                    </div>
-                                                                    <textarea v-model="admin.courseBlockForm.content_html" rows="7" placeholder="Write lesson text here"></textarea>
-                                                                </div>
-                                                                <template v-if="['image','video','file'].includes(admin.courseBlockForm.block_type)">
-                                                                    <label class="admin-field">
-                                                                        <span>Upload</span>
-                                                                        <input type="file" @change="uploadCourseAsset" :disabled="admin.courseAssetUploading">
-                                                                    </label>
-                                                                    <div v-if="admin.courseBlockForm.asset_label" class="small muted">Uploaded: {{ admin.courseBlockForm.asset_label }}</div>
-                                                                </template>
-                                                                <label v-if="admin.courseBlockForm.block_type !== 'rich_text' && admin.courseBlockForm.block_type !== 'assessment'" class="admin-field">
-                                                                    <span>URL</span>
-                                                                    <input v-model.trim="admin.courseBlockForm.external_url" placeholder="https://...">
-                                                                </label>
-                                                                <template v-if="admin.courseBlockForm.block_type === 'assessment'">
-                                                                    <label class="admin-field">
-                                                                        <span>Assessment</span>
-                                                                        <select v-model.number="admin.courseBlockForm.test_config_id">
-                                                                            <option value="0">Select assessment</option>
-                                                                            <option v-for="cfg in admin.test_configs" :key="cfg.id" :value="cfg.id">
-                                                                                {{ cfg.topic_name }} - {{ cfg.level_name }}
-                                                                            </option>
-                                                                        </select>
-                                                                    </label>
-                                                                    <label class="admin-field">
-                                                                        <span>Availability</span>
-                                                                        <select v-model="admin.courseBlockForm.gate_type">
-                                                                            <option value="pre_test">Pre-test</option>
-                                                                            <option value="inline">In section</option>
-                                                                            <option value="final">Final</option>
-                                                                            <option value="after_completion">After course completion</option>
-                                                                        </select>
-                                                                    </label>
-                                                                </template>
-                                                                <div class="assignment-toggle-row">
-                                                                    <label class="settings-toggle">
-                                                                        <input v-model="admin.courseBlockForm.required" type="checkbox">
-                                                                        <span class="toggle-track" aria-hidden="true"><span></span></span>
-                                                                        <span class="toggle-copy"><strong>Required</strong></span>
-                                                                    </label>
-                                                                    <label class="admin-field">
-                                                                        <span>Completion %</span>
-                                                                        <input v-model.number="admin.courseBlockForm.completion_threshold_percent" type="number" min="1" max="100">
-                                                                    </label>
-                                                                </div>
-                                                                <div class="admin-modal-actions">
-                                                                    <button class="btn secondary" type="button" @click="resetCourseBlockForm" :disabled="busy">Close</button>
-                                                                    <button class="btn primary" type="button" @click="saveCourseBlock" :disabled="busy">Save Item</button>
-                                                                </div>
-                                                            </div>
+                                                            <button class="admin-catalog-action-btn" type="button" @click.stop.prevent="editCourseBlock(block)" :disabled="busy" :aria-label="`Edit ${block.title}`" :title="`Edit ${block.title}`">
+                                                                <i class="bi bi-pencil-square icon" aria-hidden="true"></i>
+                                                            </button>
                                                         </div>
                                                     </div>
                                                 </details>
@@ -1877,6 +1737,69 @@
                                         </details>
                                     </div>
                                 </section>
+
+                                <aside class="course-builder-preview" aria-live="polite">
+                                    <div class="section-head compact-head">
+                                        <div>
+                                            <h3>Preview</h3>
+                                            <span v-if="activeAdminCoursePreviewBlock" class="small muted">
+                                                {{ activeAdminCoursePreviewBlock.chapter_title }} | {{ activeAdminCoursePreviewBlock.section_title }}
+                                            </span>
+                                            <span v-else class="small muted">No content selected</span>
+                                        </div>
+                                        <button class="btn secondary tiny" type="button" @click="editCourseBlock(activeAdminCoursePreviewBlock)" :disabled="busy || !activeAdminCoursePreviewBlock" aria-label="Edit previewed content" title="Edit">
+                                            <i class="bi bi-pencil-square icon" aria-hidden="true"></i>
+                                            <span>Edit</span>
+                                        </button>
+                                    </div>
+
+                                    <div v-if="!activeAdminCourseBlocks.length" class="empty small">No content items yet.</div>
+                                    <div v-else-if="!activeAdminCoursePreviewBlock" class="empty small">Select an item from the outline.</div>
+                                    <div v-else class="course-preview-body">
+                                        <div class="course-preview-meta">
+                                            <span><i :class="['bi', courseBlockIcon(activeAdminCoursePreviewBlock)]" aria-hidden="true"></i>{{ courseBlockKindLabel(activeAdminCoursePreviewBlock) }}</span>
+                                            <span>{{ courseBlockRequirementLabel(activeAdminCoursePreviewBlock) }}</span>
+                                            <span>{{ activeAdminCoursePreviewBlock.xp_reward }} XP</span>
+                                        </div>
+                                        <h3>{{ activeAdminCoursePreviewBlock.title }}</h3>
+
+                                        <div v-if="activeAdminCoursePreviewBlock.block_type === 'rich_text'" class="course-rich-text course-preview-rich" v-html="renderedBlockHtml(activeAdminCoursePreviewBlock)"></div>
+
+                                        <div v-else-if="activeAdminCoursePreviewBlock.block_type === 'image'" class="course-media-block course-preview-media">
+                                            <img v-if="courseBlockMediaUrl(activeAdminCoursePreviewBlock)" :src="courseBlockMediaUrl(activeAdminCoursePreviewBlock)" :alt="activeAdminCoursePreviewBlock.title">
+                                            <div v-else class="empty small">Image source missing.</div>
+                                        </div>
+
+                                        <div v-else-if="activeAdminCoursePreviewBlock.block_type === 'video'" class="course-media-block course-preview-media">
+                                            <video v-if="courseBlockMediaUrl(activeAdminCoursePreviewBlock)" controls preload="metadata" :src="courseBlockMediaUrl(activeAdminCoursePreviewBlock)"></video>
+                                            <div v-else class="empty small">Video source missing.</div>
+                                            <p class="muted small">{{ courseBlockCompletionLabel(activeAdminCoursePreviewBlock) }}</p>
+                                        </div>
+
+                                        <div v-else-if="activeAdminCoursePreviewBlock.block_type === 'file'" class="course-file-block course-preview-resource">
+                                            <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                                            <a :href="courseBlockMediaUrl(activeAdminCoursePreviewBlock)" target="_blank" rel="noopener noreferrer">
+                                                Open resource
+                                            </a>
+                                        </div>
+
+                                        <div v-else-if="activeAdminCoursePreviewBlock.block_type === 'link'" class="course-file-block course-preview-resource">
+                                            <i class="bi bi-link-45deg" aria-hidden="true"></i>
+                                            <a :href="courseBlockMediaUrl(activeAdminCoursePreviewBlock)" target="_blank" rel="noopener noreferrer">
+                                                Open link
+                                            </a>
+                                        </div>
+
+                                        <div v-else-if="activeAdminCoursePreviewBlock.block_type === 'assessment'" class="course-assessment-block course-preview-assessment">
+                                            <div>
+                                                <h4>{{ courseAssessmentLabel(activeAdminCoursePreviewBlock) }}</h4>
+                                                <p class="muted small">Gate: {{ courseBlockCompletionLabel(activeAdminCoursePreviewBlock) }}</p>
+                                            </div>
+                                            <button class="btn primary small" type="button" disabled>Start Assessment</button>
+                                        </div>
+                                    </div>
+                                </aside>
+                                </div>
                             </article>
 
                             <div v-if="admin.courseModalOpen" class="admin-modal-backdrop">
@@ -1942,6 +1865,211 @@
                                     </div>
                                 </article>
                             </div>
+
+                            <div v-if="admin.courseChapterCreateModalOpen" class="admin-modal-backdrop">
+                                <article class="admin-modal liquid-modal" role="dialog" aria-modal="true" aria-labelledby="chapter-create-modal-title">
+                                    <div class="section-head admin-modal-head">
+                                        <h3 id="chapter-create-modal-title">Create Chapter</h3>
+                                        <button class="admin-close-btn" type="button" @click="closeCourseChapterCreateModal" aria-label="Close">
+                                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                    <div class="form-grid admin-section-form">
+                                        <label class="admin-field">
+                                            <span>Chapter Name</span>
+                                            <input v-model.trim="admin.chapterForm.title" placeholder="Chapter title">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Display Order</span>
+                                            <input v-model.number="admin.chapterForm.position" type="number" min="1">
+                                        </label>
+                                        <div class="admin-modal-actions">
+                                            <button class="btn secondary" type="button" @click="closeCourseChapterCreateModal" :disabled="busy">Cancel</button>
+                                            <button class="btn primary" type="button" @click="saveCourseChapter" :disabled="busy || !admin.chapterForm.title">Create Chapter</button>
+                                        </div>
+                                    </div>
+                                </article>
+                            </div>
+
+                            <div v-if="admin.courseChapterModalOpen" class="admin-modal-backdrop">
+                                <article class="admin-modal liquid-modal" role="dialog" aria-modal="true" aria-labelledby="chapter-modal-title">
+                                    <div class="section-head admin-modal-head">
+                                        <h3 id="chapter-modal-title">Edit Chapter</h3>
+                                        <button class="admin-close-btn" type="button" @click="closeCourseChapterEditModal" aria-label="Close">
+                                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                    <div class="form-grid admin-section-form">
+                                        <label class="admin-field">
+                                            <span>Chapter Name</span>
+                                            <input v-model.trim="admin.courseChapterEditForm.title" placeholder="Chapter title">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Display Order</span>
+                                            <input v-model.number="admin.courseChapterEditForm.position" type="number" min="1">
+                                        </label>
+                                        <div class="admin-modal-actions">
+                                            <button class="btn secondary" type="button" @click="closeCourseChapterEditModal" :disabled="busy">Cancel</button>
+                                            <button class="btn primary" type="button" @click="updateCourseChapter()" :disabled="busy || !admin.courseChapterEditForm.title">Save Chapter</button>
+                                        </div>
+                                    </div>
+                                </article>
+                            </div>
+
+                            <div v-if="admin.courseSectionCreateModalOpen" class="admin-modal-backdrop">
+                                <article class="admin-modal liquid-modal" role="dialog" aria-modal="true" aria-labelledby="course-section-create-modal-title">
+                                    <div class="section-head admin-modal-head">
+                                        <h3 id="course-section-create-modal-title">Create Section</h3>
+                                        <button class="admin-close-btn" type="button" @click="closeCourseSectionCreateModal" aria-label="Close">
+                                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                    <div class="form-grid admin-section-form">
+                                        <label class="admin-field">
+                                            <span>Chapter</span>
+                                            <select v-model.number="admin.courseSectionForm.chapter_id">
+                                                <option v-for="chapter in activeAdminCourseChapters" :key="chapter.id" :value="chapter.id">{{ chapter.title }}</option>
+                                            </select>
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Display Order</span>
+                                            <input v-model.number="admin.courseSectionForm.position" type="number" min="1">
+                                        </label>
+                                        <label class="admin-field full-field">
+                                            <span>Section Name</span>
+                                            <input v-model.trim="admin.courseSectionForm.title" placeholder="Section title">
+                                        </label>
+                                        <div class="admin-modal-actions">
+                                            <button class="btn secondary" type="button" @click="closeCourseSectionCreateModal" :disabled="busy">Cancel</button>
+                                            <button class="btn primary" type="button" @click="saveCourseSection" :disabled="busy || !admin.courseSectionForm.chapter_id || !admin.courseSectionForm.title">Create Section</button>
+                                        </div>
+                                    </div>
+                                </article>
+                            </div>
+
+                            <div v-if="admin.courseSectionModalOpen" class="admin-modal-backdrop">
+                                <article class="admin-modal liquid-modal" role="dialog" aria-modal="true" aria-labelledby="course-section-modal-title">
+                                    <div class="section-head admin-modal-head">
+                                        <h3 id="course-section-modal-title">Edit Section</h3>
+                                        <button class="admin-close-btn" type="button" @click="closeCourseSectionEditModal" aria-label="Close">
+                                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                    <div class="form-grid admin-section-form">
+                                        <label class="admin-field">
+                                            <span>Section Name</span>
+                                            <input v-model.trim="admin.courseSectionEditForm.title" placeholder="Section title">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Display Order</span>
+                                            <input v-model.number="admin.courseSectionEditForm.position" type="number" min="1">
+                                        </label>
+                                        <div class="admin-modal-actions">
+                                            <button class="btn secondary" type="button" @click="closeCourseSectionEditModal" :disabled="busy">Cancel</button>
+                                            <button class="btn primary" type="button" @click="updateCourseSection()" :disabled="busy || !admin.courseSectionEditForm.title">Save Section</button>
+                                        </div>
+                                    </div>
+                                </article>
+                            </div>
+
+                            <div v-if="admin.courseBlockModalOpen" class="admin-modal-backdrop">
+                                <article class="admin-modal liquid-modal course-content-modal" role="dialog" aria-modal="true" aria-labelledby="course-content-modal-title">
+                                    <div class="section-head admin-modal-head">
+                                        <h3 id="course-content-modal-title">{{ admin.courseBlockForm.id ? 'Edit Content Item' : 'New Content Item' }}</h3>
+                                        <div class="admin-modal-head-actions">
+                                            <button v-if="admin.courseBlockForm.id" class="admin-delete-icon-btn" type="button" @click="deleteCourseBlock(admin.courseBlockForm)" :disabled="busy" aria-label="Delete content item" title="Delete content item">
+                                                <i class="bi bi-trash3" aria-hidden="true"></i>
+                                            </button>
+                                            <button class="admin-close-btn" type="button" @click="closeCourseBlockModal" aria-label="Close">
+                                                <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="form-grid admin-course-content-form">
+                                        <label class="admin-field">
+                                            <span>Section</span>
+                                            <select v-model.number="admin.courseBlockForm.section_id">
+                                                <option v-for="section in activeAdminCourseSections" :key="section.id" :value="section.id">
+                                                    {{ section.chapter_title }} - {{ section.title }}
+                                                </option>
+                                            </select>
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Title</span>
+                                            <input v-model.trim="admin.courseBlockForm.title" placeholder="Lesson, media, or check title">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Content Kind</span>
+                                            <select v-model="admin.courseBlockForm.block_type">
+                                                <option value="rich_text">Lesson text</option>
+                                                <option value="image">Image</option>
+                                                <option value="video">Video</option>
+                                                <option value="file">Download</option>
+                                                <option value="link">External link</option>
+                                                <option value="assessment">Assessment check</option>
+                                            </select>
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>XP</span>
+                                            <input v-model.number="admin.courseBlockForm.xp_reward" type="number" min="0">
+                                        </label>
+                                        <div v-if="admin.courseBlockForm.block_type === 'rich_text'" class="editor-shell full-field">
+                                            <div class="editor-toolbar">
+                                                <button type="button" @click="document.execCommand('bold')" title="Bold"><i class="bi bi-type-bold"></i></button>
+                                                <button type="button" @click="document.execCommand('italic')" title="Italic"><i class="bi bi-type-italic"></i></button>
+                                                <button type="button" @click="document.execCommand('insertUnorderedList')" title="Bullets"><i class="bi bi-list-ul"></i></button>
+                                            </div>
+                                            <textarea v-model="admin.courseBlockForm.content_html" rows="7" placeholder="Write lesson text here"></textarea>
+                                        </div>
+                                        <template v-if="['image','video','file'].includes(admin.courseBlockForm.block_type)">
+                                            <label class="admin-field full-field">
+                                                <span>Upload</span>
+                                                <input type="file" @change="uploadCourseAsset" :disabled="admin.courseAssetUploading">
+                                            </label>
+                                            <div v-if="admin.courseBlockForm.asset_label" class="small muted full-field">Uploaded: {{ admin.courseBlockForm.asset_label }}</div>
+                                        </template>
+                                        <label v-if="admin.courseBlockForm.block_type !== 'rich_text' && admin.courseBlockForm.block_type !== 'assessment'" class="admin-field full-field">
+                                            <span>URL</span>
+                                            <input v-model.trim="admin.courseBlockForm.external_url" placeholder="https://...">
+                                        </label>
+                                        <template v-if="admin.courseBlockForm.block_type === 'assessment'">
+                                            <label class="admin-field">
+                                                <span>Assessment</span>
+                                                <select v-model.number="admin.courseBlockForm.test_config_id">
+                                                    <option value="0">Select assessment</option>
+                                                    <option v-for="cfg in admin.test_configs" :key="cfg.id" :value="cfg.id">
+                                                        {{ cfg.topic_name }} - {{ cfg.level_name }}
+                                                    </option>
+                                                </select>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span>Availability</span>
+                                                <select v-model="admin.courseBlockForm.gate_type">
+                                                    <option value="pre_test">Pre-test</option>
+                                                    <option value="inline">In section</option>
+                                                    <option value="final">Final</option>
+                                                    <option value="after_completion">After course completion</option>
+                                                </select>
+                                            </label>
+                                        </template>
+                                        <div class="assignment-toggle-row full-field">
+                                            <label class="settings-toggle">
+                                                <input v-model="admin.courseBlockForm.required" type="checkbox">
+                                                <span class="toggle-track" aria-hidden="true"><span></span></span>
+                                                <span class="toggle-copy"><strong>Required</strong></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span>Completion %</span>
+                                                <input v-model.number="admin.courseBlockForm.completion_threshold_percent" type="number" min="1" max="100">
+                                            </label>
+                                        </div>
+                                        <div class="admin-modal-actions">
+                                            <button class="btn secondary" type="button" @click="closeCourseBlockModal" :disabled="busy">Cancel</button>
+                                            <button class="btn primary" type="button" @click="saveCourseBlock" :disabled="busy">Save Item</button>
+                                        </div>
+                                    </div>
+                                </article>
+                            </div>
                         </template>
 
                         <template v-else-if="admin.activeTab === 'tests'">
@@ -1951,34 +2079,34 @@
                                         <h2>{{ activeAdminTestConfig.topic_name }} - {{ activeAdminTestConfig.level_name }}</h2>
                                     </div>
                                     <div class="admin-test-card-actions">
-                                        <button class="btn secondary small" type="button" @click="openAddSectionModal(activeAdminTestConfig)" :disabled="busy">
-                                            <i class="bi bi-folder-plus icon" aria-hidden="true"></i>
-                                            <span>Add Section</span>
-                                        </button>
-                                        <button class="btn primary small" type="button" @click="openAddQuestionModal(activeAdminTestConfig, activeAdminTestSections[0])" :disabled="busy || !activeAdminTestSections.length">
-                                            <i class="bi bi-plus-circle icon" aria-hidden="true"></i>
-                                            <span>Add Question</span>
-                                        </button>
-                                        <button class="btn secondary small" type="button" @click="publishAdminTest" :disabled="busy || !activeAdminTestQuestions.length">
-                                            <i class="bi bi-upload icon" aria-hidden="true"></i>
-                                            <span>Publish</span>
-                                        </button>
-                                        <button class="btn secondary small" type="button" @click="openCsvImport" :disabled="busy">
-                                            <i class="bi bi-filetype-csv icon" aria-hidden="true"></i>
-                                            <span>Import</span>
-                                        </button>
-                                        <button class="btn secondary small" type="button" @click="exportQuestionsCsv" :disabled="busy || !activeAdminTestQuestions.length">
-                                            <i class="bi bi-download icon" aria-hidden="true"></i>
-                                            <span>Export</span>
-                                        </button>
-                                        <button class="btn secondary small" type="button" @click="setAllAdminSectionsCollapsed(true)" :disabled="busy || !activeAdminTestSections.length">
-                                            <i class="bi bi-arrows-collapse icon" aria-hidden="true"></i>
-                                            <span>Collapse</span>
-                                        </button>
-                                        <button class="btn secondary small" type="button" @click="setAllAdminSectionsCollapsed(false)" :disabled="busy || !activeAdminTestSections.length">
-                                            <i class="bi bi-arrows-expand icon" aria-hidden="true"></i>
-                                            <span>Expand</span>
-                                        </button>
+                                            <button class="btn secondary small" type="button" @click="openAddSectionModal(activeAdminTestConfig)" :disabled="busy" aria-label="Add section" title="Add section">
+                                                <i class="bi bi-folder-plus icon" aria-hidden="true"></i>
+                                                <span>Add Section</span>
+                                            </button>
+                                            <button class="btn primary small" type="button" @click="openAddQuestionModal(activeAdminTestConfig, activeAdminTestSections[0])" :disabled="busy || !activeAdminTestSections.length" aria-label="Add question" title="Add question">
+                                                <i class="bi bi-plus-circle icon" aria-hidden="true"></i>
+                                                <span>Add Question</span>
+                                            </button>
+                                            <button class="btn secondary small" type="button" @click="publishAdminTest" :disabled="busy || !activeAdminTestQuestions.length" aria-label="Publish assessment" title="Publish assessment">
+                                                <i class="bi bi-upload icon" aria-hidden="true"></i>
+                                                <span>Publish</span>
+                                            </button>
+                                            <button class="btn secondary small" type="button" @click="openCsvImport" :disabled="busy" aria-label="Import questions" title="Import questions">
+                                                <i class="bi bi-filetype-csv icon" aria-hidden="true"></i>
+                                                <span>Import</span>
+                                            </button>
+                                            <button class="btn secondary small" type="button" @click="exportQuestionsCsv" :disabled="busy || !activeAdminTestQuestions.length" aria-label="Export questions" title="Export questions">
+                                                <i class="bi bi-download icon" aria-hidden="true"></i>
+                                                <span>Export</span>
+                                            </button>
+                                            <button class="btn secondary small" type="button" @click="setAllAdminSectionsCollapsed(true)" :disabled="busy || !activeAdminTestSections.length" aria-label="Collapse all sections" title="Collapse all">
+                                                <i class="bi bi-arrows-collapse icon" aria-hidden="true"></i>
+                                                <span>Collapse</span>
+                                            </button>
+                                            <button class="btn secondary small" type="button" @click="setAllAdminSectionsCollapsed(false)" :disabled="busy || !activeAdminTestSections.length" aria-label="Expand all sections" title="Expand all">
+                                                <i class="bi bi-arrows-expand icon" aria-hidden="true"></i>
+                                                <span>Expand</span>
+                                            </button>
                                     </div>
                                 </div>
 
@@ -1992,15 +2120,19 @@
                                 <div v-if="!activeAdminTestSections.length" class="empty small">
                                     No sections yet for this test.
                                 </div>
-                                <div v-else class="admin-sections-scroll">
+                                <div v-else class="admin-sections-scroll" data-sortable-kind="test-sections">
                                     <section
                                         v-for="section in activeAdminTestSections"
                                         :key="section.id"
                                         class="admin-section-card"
                                         :class="{ collapsed: isAdminSectionCollapsed(section) }"
+                                        :data-section-id="section.id"
                                     >
                                         <div class="admin-section-head">
                                             <div class="admin-section-title-row">
+                                                <span class="admin-section-drag-handle" title="Drag section" aria-hidden="true">
+                                                    <i class="bi bi-grip-vertical" aria-hidden="true"></i>
+                                                </span>
                                                 <label class="admin-section-select" :class="{ partial: sectionSelectedQuestionCount(section) && !isSectionFullySelected(section) }" :aria-label="`Select questions in ${section.title}`" :title="`Select questions in ${section.title}`">
                                                     <input
                                                         type="checkbox"
@@ -2033,7 +2165,7 @@
                                                 <button class="admin-catalog-action-btn danger" type="button" @click="requestDeleteAdminSection(section)" :disabled="busy || activeAdminTestSections.length <= 1" aria-label="Delete section" title="Delete section">
                                                     <i class="bi bi-trash3 icon" aria-hidden="true"></i>
                                                 </button>
-                                                <button class="btn primary small" type="button" @click="openAddQuestionModal(activeAdminTestConfig, section)" :disabled="busy">
+                                                <button class="btn primary small" type="button" @click="openAddQuestionModal(activeAdminTestConfig, section)" :disabled="busy" aria-label="Add question to section" title="Add question">
                                                     <i class="bi bi-plus-circle icon" aria-hidden="true"></i>
                                                     <span>Add Question</span>
                                                 </button>
@@ -2138,11 +2270,11 @@
                                     <span class="small muted">Assign published tests to users or groups</span>
                                 </div>
                                 <div class="admin-test-menu">
-                                    <button class="btn primary small" type="button" @click="openCreateAssignmentModal" :disabled="busy">
+                                    <button class="btn primary small" type="button" @click="openCreateAssignmentModal" :disabled="busy" aria-label="Create assignment" title="Create assignment">
                                         <i class="bi bi-calendar-plus icon" aria-hidden="true"></i>
                                         <span>Create Assignment</span>
                                     </button>
-                                    <button class="btn secondary small" type="button" @click="openCreateGroupModal" :disabled="busy">
+                                    <button class="btn secondary small" type="button" @click="openCreateGroupModal" :disabled="busy" aria-label="Create group" title="Create group">
                                         <i class="bi bi-people icon" aria-hidden="true"></i>
                                         <span>Create Group</span>
                                     </button>
@@ -2417,11 +2549,11 @@
                                     </div>
                                 </div>
                                 <div class="admin-test-menu">
-                                    <button class="btn primary small" type="button" @click="openCreateUserMode" :disabled="busy">
+                                    <button class="btn primary small" type="button" @click="openCreateUserMode" :disabled="busy" aria-label="Add user" title="Add user">
                                         <i class="bi bi-person-plus icon" aria-hidden="true"></i>
                                         <span>Add User</span>
                                     </button>
-                                    <button class="btn secondary small" type="button" @click="openUpdateUserMode" :disabled="busy || !activeAdminUser">
+                                    <button class="btn secondary small" type="button" @click="openUpdateUserMode" :disabled="busy || !activeAdminUser" aria-label="Edit user" title="Edit user">
                                         <i class="bi bi-pencil-square icon" aria-hidden="true"></i>
                                         <span>Edit User</span>
                                     </button>
@@ -3208,6 +3340,10 @@
     {% endraw %}
 
     <script src="/static/vendor/vue/vue.global.prod.js"></script>
-    <script src="/static/vue-app.js?v={{ static_version|default('20260511-frontend-2', true) }}"></script>
+    <script src="/static/vendor/gsap/gsap.min.js"></script>
+    <script src="/static/vendor/gsap/Flip.min.js"></script>
+    <script src="/static/vendor/gsap/Draggable.min.js"></script>
+    <script src="/static/vendor/sortable/Sortable.min.js"></script>
+    <script src="/static/vue-app.js?v={{ static_version|default('20260514-gsap-1', true) }}"></script>
 </body>
 </html>

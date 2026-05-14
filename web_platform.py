@@ -197,6 +197,7 @@ class CourseChapterIn(BaseModel):
 
 
 class CourseSectionIn(BaseModel):
+    chapter_id: int | None = None
     title: str = Field(min_length=1, max_length=220)
     position: int | None = None
 

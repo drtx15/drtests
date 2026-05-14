@@ -12,6 +12,9 @@ createApp({
             profileMenuOpen: false,
             error: "",
             success: "",
+            notifications: [],
+            notificationSeq: 0,
+            notificationTimers: {},
             login: {
                 username: "",
                 password: "",
@@ -123,6 +126,7 @@ createApp({
                 groups: [],
                 analytics: [],
                 activeTab: "tests",
+                catalogCollapsed: false,
                 assignmentModalOpen: false,
                 groupModalOpen: false,
                 assignmentUserSearch: "",
@@ -206,8 +210,22 @@ createApp({
                     title: "",
                     position: "",
                 },
+                courseChapterCreateModalOpen: false,
+                courseChapterModalOpen: false,
+                courseChapterEditForm: {
+                    id: 0,
+                    title: "",
+                    position: "",
+                },
                 courseSectionForm: {
                     chapter_id: 0,
+                    title: "",
+                    position: "",
+                },
+                courseSectionCreateModalOpen: false,
+                courseSectionModalOpen: false,
+                courseSectionEditForm: {
+                    id: 0,
                     title: "",
                     position: "",
                 },
@@ -228,7 +246,10 @@ createApp({
                     xp_reward: 10,
                 },
                 courseBlockDraftOpen: false,
+                courseBlockModalOpen: false,
+                coursePreviewBlockId: 0,
                 courseAssetUploading: false,
+                courseSortSaving: false,
                 analyticsTestConfigId: 0,
                 assignmentFormMode: "create",
                 assignmentForm: {
@@ -972,6 +993,12 @@ createApp({
             }
             return blocks;
         },
+        activeAdminCoursePreviewBlock() {
+            const blocks = this.activeAdminCourseBlocks;
+            if (!blocks.length) return null;
+            const selectedId = Number(this.admin.coursePreviewBlockId) || 0;
+            return blocks.find((block) => Number(block.id) === selectedId) || blocks[0];
+        },
         activeAdminCourseFirstSectionId() {
             return Number(this.activeAdminCourseSections[0]?.id) || 0;
         },
@@ -1028,7 +1055,811 @@ createApp({
             return this.admin.questionModalMode === "edit" ? "Update Question" : "Create Question";
         },
     },
+    watch: {
+        view() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.activeTab"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.selectedCourseId"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.selectedTestConfigId"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.courseModalOpen"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.courseChapterCreateModalOpen"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.courseChapterModalOpen"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.courseSectionCreateModalOpen"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.courseSectionModalOpen"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        "admin.courseBlockModalOpen"() {
+            this.scheduleAdminSortableRefresh();
+        },
+        error(message) {
+            if (message) this.pushNotification("error", message);
+        },
+        success(message) {
+            if (message) this.pushNotification("success", message);
+        },
+    },
     methods: {
+        pushNotification(type, message) {
+            const text = String(message || "").trim();
+            if (!text) return;
+            const id = ++this.notificationSeq;
+            while (this.notifications.length >= 4) {
+                const removed = this.notifications.shift();
+                if (removed?.id) this.clearNotificationTimer(removed.id);
+            }
+            this.notifications.push({ id, type, message: text });
+            this.$nextTick(() => this.animateNotification(id, type));
+            this.notificationTimers[id] = window.setTimeout(() => {
+                this.dismissNotification(id);
+            }, 5000);
+        },
+        clearNotificationTimer(id) {
+            const timer = this.notificationTimers[id];
+            if (timer) window.clearTimeout(timer);
+            delete this.notificationTimers[id];
+        },
+        dismissNotification(id) {
+            this.clearNotificationTimer(id);
+            this.notifications = this.notifications.filter((notice) => notice.id !== id);
+        },
+        clearAllNotificationTimers() {
+            Object.keys(this.notificationTimers).forEach((id) => this.clearNotificationTimer(id));
+        },
+        registerGsapPlugins() {
+            if (typeof window === "undefined" || !window.gsap || window.__learningGsapRegistered) return;
+            const plugins = [];
+            if (window.Flip) plugins.push(window.Flip);
+            if (window.Draggable) plugins.push(window.Draggable);
+            if (plugins.length) {
+                try {
+                    window.gsap.registerPlugin(...plugins);
+                    window.__learningGsapRegistered = true;
+                } catch (_err) {
+                    window.__learningGsapRegistered = false;
+                }
+            }
+        },
+        motionEnabled() {
+            return Boolean(typeof window !== "undefined" && window.gsap && !this.prefersReducedMotion());
+        },
+        initMotionSystem() {
+            if (typeof window === "undefined" || typeof document === "undefined") return;
+            this.registerGsapPlugins();
+            document.documentElement.classList.toggle("motion-enhanced", this.motionEnabled());
+            this.destroyMotionSystem();
+            const pointerDown = (event) => this.handleMotionPointerDown(event);
+            const click = (event) => this.handleMotionClick(event);
+            const pointerOver = (event) => this.handleMotionPointerOver(event);
+            const pointerOut = (event) => this.handleMotionPointerOut(event);
+            document.addEventListener("pointerdown", pointerDown, true);
+            document.addEventListener("click", click, true);
+            document.addEventListener("pointerover", pointerOver, true);
+            document.addEventListener("pointerout", pointerOut, true);
+            this._motionCleanup = [
+                () => document.removeEventListener("pointerdown", pointerDown, true),
+                () => document.removeEventListener("click", click, true),
+                () => document.removeEventListener("pointerover", pointerOver, true),
+                () => document.removeEventListener("pointerout", pointerOut, true),
+            ];
+        },
+        destroyMotionSystem() {
+            if (this._viewMotionFrame) {
+                window.cancelAnimationFrame(this._viewMotionFrame);
+                this._viewMotionFrame = 0;
+            }
+            if (Array.isArray(this._motionCleanup)) {
+                this._motionCleanup.forEach((cleanup) => cleanup());
+            }
+            this._motionCleanup = [];
+            this.killGsapDraggables();
+            const layer = typeof document !== "undefined" ? document.querySelector(".action-burst-layer") : null;
+            if (layer) layer.remove();
+        },
+        isAdminSurface(target) {
+            return Boolean(target?.closest?.(".admin-main, .admin-modal-backdrop, .admin-content, .admin-sidebar, .admin-catalog"));
+        },
+        motionDomRoot() {
+            if (this.$el && typeof this.$el.querySelectorAll === "function") return this.$el;
+            return document.getElementById("app") || document;
+        },
+        motionTargetFromEvent(event, mode = "action") {
+            const source = event?.target;
+            if (!source || typeof source.closest !== "function") return null;
+            const selector = mode === "hover"
+                ? ".course-card, .test-card, .course-outline-block:not(.locked), .assignment-row:not(.assignment-review-row)"
+                : "button, a, .course-card, .test-card, .course-outline-block:not(.locked), .course-content-toggle, .assignment-row";
+            const target = source.closest(selector);
+            const root = this.motionDomRoot();
+            if (!target || (typeof root.contains === "function" && !root.contains(target))) return null;
+            if (this.isAdminSurface(target)) return null;
+            if (target.closest(".course-drag-handle, .chapter-drag-handle, .section-drag-handle, .course-block-drag-handle, .admin-section-drag-handle")) return null;
+            if (target.closest("input, textarea, select, label, video, audio")) return null;
+            if (target.matches("button:disabled, [aria-disabled='true']")) return null;
+            return target;
+        },
+        handleMotionPointerDown(event) {
+            if (!this.motionEnabled()) return;
+            if (event.pointerType === "mouse" && event.button !== 0) return;
+            const target = this.motionTargetFromEvent(event);
+            if (!target) return;
+            const gsap = window.gsap;
+            const scale = target.matches("button, a, .nav-btn, .theme-toggle") ? 0.96 : 0.985;
+            gsap.killTweensOf(target);
+            gsap.to(target, { scale, duration: 0.08, ease: "power2.out", transformOrigin: "50% 50%" });
+            const release = () => {
+                gsap.to(target, { scale: 1, duration: 0.42, ease: "elastic.out(1, 0.42)", clearProps: "scale" });
+                document.removeEventListener("pointerup", release, true);
+                document.removeEventListener("pointercancel", release, true);
+                document.removeEventListener("pointerleave", release, true);
+            };
+            document.addEventListener("pointerup", release, { once: true, capture: true });
+            document.addEventListener("pointercancel", release, true);
+            document.addEventListener("pointerleave", release, true);
+        },
+        handleMotionClick(event) {
+            if (!this.motionEnabled()) return;
+            const target = this.motionTargetFromEvent(event);
+            if (!target) return;
+            this.spawnActionBurst(event.clientX, event.clientY, target);
+        },
+        handleMotionPointerOver(event) {
+            if (!this.motionEnabled()) return;
+            const target = this.motionTargetFromEvent(event, "hover");
+            if (!target || target.contains(event.relatedTarget)) return;
+            target.classList.add("motion-hovered");
+            window.gsap.to(target, {
+                y: -3,
+                rotateX: 1.2,
+                rotateY: -1.4,
+                transformPerspective: 700,
+                duration: 0.2,
+                ease: "power2.out",
+            });
+        },
+        handleMotionPointerOut(event) {
+            if (!this.motionEnabled()) return;
+            const source = event?.target;
+            const target = source?.closest?.(".motion-hovered");
+            if (!target || target.contains(event.relatedTarget)) return;
+            target.classList.remove("motion-hovered");
+            window.gsap.to(target, {
+                y: 0,
+                rotateX: 0,
+                rotateY: 0,
+                duration: 0.28,
+                ease: "power2.out",
+                clearProps: "transform",
+            });
+        },
+        ensureActionBurstLayer() {
+            if (typeof document === "undefined") return null;
+            let layer = document.querySelector(".action-burst-layer");
+            if (!layer) {
+                layer = document.createElement("div");
+                layer.className = "action-burst-layer";
+                document.body.appendChild(layer);
+            }
+            return layer;
+        },
+        spawnActionBurst(clientX, clientY, target = null) {
+            if (!this.motionEnabled()) return;
+            const layer = this.ensureActionBurstLayer();
+            if (!layer) return;
+            const rect = target?.getBoundingClientRect?.();
+            const originX = Number.isFinite(clientX) && clientX > 0 ? clientX : (rect ? rect.left + rect.width / 2 : window.innerWidth / 2);
+            const originY = Number.isFinite(clientY) && clientY > 0 ? clientY : (rect ? rect.top + rect.height / 2 : window.innerHeight / 2);
+            const gsap = window.gsap;
+            const random = gsap.utils.random;
+            const colors = ["var(--primary)", "var(--primary-dark)", "var(--ok)", "var(--warn)", "var(--danger)"];
+            const count = target?.matches?.(".course-card, .test-card") ? 12 : 8;
+            for (let index = 0; index < count; index += 1) {
+                const particle = document.createElement("span");
+                particle.className = "action-burst-particle";
+                particle.style.left = `${originX}px`;
+                particle.style.top = `${originY}px`;
+                particle.style.setProperty("--burst-color", colors[index % colors.length]);
+                layer.appendChild(particle);
+                const angle = (Math.PI * 2 * index) / count + random(-0.35, 0.35);
+                const distance = random(28, target?.matches?.(".course-card, .test-card") ? 82 : 56);
+                gsap.fromTo(particle, {
+                    x: 0,
+                    y: 0,
+                    opacity: 1,
+                    scale: random(0.75, 1.25),
+                    rotate: random(-45, 45),
+                }, {
+                    x: Math.cos(angle) * distance,
+                    y: Math.sin(angle) * distance,
+                    opacity: 0,
+                    scale: 0.2,
+                    rotate: random(-180, 180),
+                    duration: random(0.34, 0.62),
+                    ease: "power3.out",
+                    onComplete: () => particle.remove(),
+                });
+            }
+        },
+        animateNotification(id, type) {
+            if (!this.motionEnabled()) return;
+            const toast = this.motionDomRoot().querySelector(`.system-toast[data-notice-id="${id}"]`);
+            if (!toast) return;
+            window.gsap.fromTo(toast, {
+                x: 28,
+                opacity: 0,
+                scale: 0.94,
+            }, {
+                x: 0,
+                opacity: 1,
+                scale: 1,
+                duration: 0.28,
+                ease: "back.out(1.6)",
+                clearProps: "transform,opacity",
+            });
+            if (type === "success") {
+                const rect = toast.getBoundingClientRect();
+                this.spawnActionBurst(rect.left + 18, rect.top + rect.height / 2, toast);
+            }
+        },
+        queueViewAnimation() {
+            if (typeof window === "undefined") return;
+            if (this._viewMotionFrame) window.cancelAnimationFrame(this._viewMotionFrame);
+            this._viewMotionFrame = window.requestAnimationFrame(() => {
+                this._viewMotionFrame = 0;
+                this.animateCurrentView();
+            });
+        },
+        animateCurrentView() {
+            this.$nextTick(() => {
+                this.killGsapDraggables();
+                if (!this.motionEnabled()) return;
+                const root = this.motionDomRoot();
+                const selectorsByView = {
+                    dashboard: [
+                        ".dashboard-view .quick-stats > div",
+                        ".dashboard-view .course-card",
+                        ".dashboard-view .test-card",
+                        ".dashboard-view .assignment-row",
+                        ".dashboard-view .leaderboard-row",
+                        ".dashboard-view .activity-item",
+                    ],
+                    course: [
+                        ".course-player-page .course-outline",
+                        ".course-player-page .course-outline-block",
+                        ".course-player-page .course-block-panel",
+                        ".course-player-page .course-block-panel > *",
+                    ],
+                    test: [
+                        ".test-page .test-start-panel",
+                        ".test-page .test-result-panel",
+                        ".test-page .test-runner-panel",
+                        ".test-page .test-question-card",
+                        ".test-page .test-question-dot",
+                    ],
+                    profile: [
+                        ".profile-page .profile-hero-panel",
+                        ".profile-page .profile-trend-panel",
+                        ".profile-page .profile-sidebar-section",
+                        ".profile-page .profile-timeline-item",
+                    ],
+                    settings: [
+                        ".settings-page .settings-page-head",
+                        ".settings-page .panel",
+                    ],
+                    publicProfile: [
+                        ".public-profile-page .public-profile-topbar",
+                        ".public-profile-page .public-profile-shell",
+                        ".public-profile-page .public-profile-stats > div",
+                    ],
+                    admin: [
+                        ".admin-main .admin-sidebar",
+                        ".admin-main .admin-catalog",
+                        ".admin-main .admin-content > article",
+                        ".admin-main .admin-record-detail",
+                    ],
+                };
+                const selectors = selectorsByView[this.view] || selectorsByView.dashboard;
+                const targets = Array.from(root.querySelectorAll(selectors.join(",")))
+                    .filter((element, index, list) => list.indexOf(element) === index)
+                    .filter((element) => this.view === "admin" || !this.isAdminSurface(element));
+                if (!targets.length) {
+                    this.refreshGsapDraggables();
+                    return;
+                }
+                const adminMotion = this.view === "admin";
+                window.gsap.killTweensOf(targets);
+                window.gsap.fromTo(targets, {
+                    autoAlpha: 0,
+                    y: adminMotion ? 4 : 12,
+                }, {
+                    autoAlpha: 1,
+                    y: 0,
+                    duration: adminMotion ? 0.16 : 0.42,
+                    stagger: adminMotion ? 0.012 : 0.035,
+                    ease: adminMotion ? "power1.out" : "power3.out",
+                    clearProps: "opacity,visibility,transform",
+                    onComplete: () => this.refreshGsapDraggables(),
+                });
+            });
+        },
+        animateScopedTargets(selector, options = {}) {
+            this.$nextTick(() => {
+                if (!this.motionEnabled()) return;
+                const targets = Array.from(this.motionDomRoot().querySelectorAll(selector))
+                    .filter((element, index, list) => list.indexOf(element) === index)
+                    .filter((element) => !this.isAdminSurface(element));
+                if (!targets.length) return;
+                window.gsap.killTweensOf(targets);
+                window.gsap.fromTo(targets, {
+                    autoAlpha: 0,
+                    y: options.y ?? 10,
+                    scale: options.scale ?? 1,
+                }, {
+                    autoAlpha: 1,
+                    y: 0,
+                    scale: 1,
+                    duration: options.duration ?? 0.3,
+                    stagger: options.stagger ?? 0.02,
+                    ease: options.ease || "power3.out",
+                    clearProps: "opacity,visibility,transform",
+                });
+            });
+        },
+        animateCourseBlockChange() {
+            this.animateScopedTargets(".course-player-page .course-block-panel > *", {
+                y: 12,
+                duration: 0.32,
+                stagger: 0.026,
+            });
+        },
+        animateTestQuestionChange() {
+            this.animateScopedTargets(".test-page .test-question-card", {
+                y: 8,
+                scale: 0.985,
+                duration: 0.24,
+                ease: "power2.out",
+            });
+        },
+        killGsapDraggables() {
+            const draggables = Array.isArray(this._motionDraggables) ? this._motionDraggables : [];
+            draggables.forEach((draggable) => {
+                try {
+                    draggable.kill();
+                } catch (_err) {
+                    // Draggable instances can already be detached after Vue rerenders.
+                }
+            });
+            this._motionDraggables = [];
+        },
+        refreshGsapDraggables() {
+            if (!this.motionEnabled() || !window.Draggable || this.view !== "dashboard") return;
+            this.killGsapDraggables();
+            const cards = Array.from(this.motionDomRoot().querySelectorAll(".dashboard-view .course-card, .dashboard-view .test-card"))
+                .filter((card) => !this.isAdminSurface(card));
+            this._motionDraggables = cards.map((card) => window.Draggable.create(card, {
+                type: "x,y",
+                dragResistance: 0.18,
+                edgeResistance: 0.82,
+                minimumMovement: 8,
+                allowNativeTouchScrolling: true,
+                dragClickables: false,
+                zIndexBoost: false,
+                liveSnap: {
+                    x: (value) => window.gsap.utils.clamp(-14, 14, value),
+                    y: (value) => window.gsap.utils.clamp(-10, 10, value),
+                },
+                onPress() {
+                    card.classList.add("motion-drag-ready");
+                },
+                onDrag() {
+                    window.gsap.set(card, { rotation: this.x * 0.12 });
+                },
+                onRelease() {
+                    card.classList.remove("motion-drag-ready");
+                },
+                onDragEnd() {
+                    window.gsap.to(card, {
+                        x: 0,
+                        y: 0,
+                        rotation: 0,
+                        duration: 0.48,
+                        ease: "elastic.out(1, 0.38)",
+                        clearProps: "transform",
+                    });
+                },
+            })[0]).filter(Boolean);
+        },
+        sortableFlipTargets(element, selector) {
+            if (!element) return [];
+            if (!selector) return Array.from(element.children || []);
+            return Array.from(element.querySelectorAll(selector));
+        },
+        captureSortableFlip(element, options = {}) {
+            if (!this.motionEnabled() || !window.Flip) return null;
+            const targets = this.sortableFlipTargets(element, options.flipTargets || options.draggable);
+            if (!targets.length) return null;
+            try {
+                return window.Flip.getState(targets);
+            } catch (_err) {
+                return null;
+            }
+        },
+        playSortableFlip(state) {
+            if (!state || !this.motionEnabled() || !window.Flip) return;
+            try {
+                window.Flip.from(state, {
+                    duration: 0.18,
+                    ease: "power2.out",
+                    absolute: false,
+                    nested: true,
+                    prune: true,
+                });
+            } catch (_err) {
+                // Flip is progressive enhancement; Sortable persistence is the source of truth.
+            }
+        },
+        prefersReducedMotion() {
+            return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        },
+        sortableBaseOptions() {
+            const reducedMotion = this.prefersReducedMotion();
+            return {
+                animation: reducedMotion ? 0 : 180,
+                easing: "cubic-bezier(0.2, 0, 0, 1)",
+                forceFallback: true,
+                fallbackOnBody: true,
+                fallbackTolerance: 5,
+                emptyInsertThreshold: 12,
+                ghostClass: "sortable-ghost",
+                chosenClass: "sortable-chosen",
+                dragClass: "sortable-drag",
+            };
+        },
+        scheduleAdminSortableRefresh() {
+            if (typeof window === "undefined") return;
+            if (this._adminSortableFrame) {
+                window.cancelAnimationFrame(this._adminSortableFrame);
+            }
+            this._adminSortableFrame = window.requestAnimationFrame(() => {
+                this._adminSortableFrame = 0;
+                this.$nextTick(() => this.initAdminSortables());
+            });
+        },
+        clearAdminSortables() {
+            if (this._adminDragActive) return;
+            const sortables = Array.isArray(this._adminSortables) ? this._adminSortables : [];
+            sortables.forEach((sortable) => {
+                try {
+                    sortable.destroy();
+                } catch (_err) {
+                    // Sortable may already be detached after a Vue render.
+                }
+            });
+            this._adminSortables = [];
+        },
+        destroyAdminSortables() {
+            this._adminDragActive = false;
+            if (this._adminSortableFrame) {
+                window.cancelAnimationFrame(this._adminSortableFrame);
+                this._adminSortableFrame = 0;
+            }
+            this.clearAdminSortables();
+        },
+        addAdminSortable(element, options) {
+            if (!element || !window.Sortable) return;
+            if (!Array.isArray(this._adminSortables)) this._adminSortables = [];
+            const onStart = options.onStart;
+            const onEnd = options.onEnd;
+            let flipState = null;
+            this._adminSortables.push(window.Sortable.create(element, {
+                ...options,
+                onStart: (event) => {
+                    this._adminDragActive = true;
+                    flipState = this.captureSortableFlip(element, options);
+                    if (typeof onStart === "function") onStart(event);
+                },
+                onEnd: (event) => {
+                    let result = null;
+                    try {
+                        result = typeof onEnd === "function" ? onEnd(event) : null;
+                        this.playSortableFlip(flipState);
+                        flipState = null;
+                    } catch (error) {
+                        flipState = null;
+                        this._adminDragActive = false;
+                        this._adminSortableRefreshPending = false;
+                        this.error = error.message || "Unable to reorder item.";
+                        this.scheduleAdminSortableRefresh();
+                        return;
+                    }
+                    Promise.resolve(result)
+                        .catch((error) => {
+                            this.error = error.message || "Unable to reorder item.";
+                        })
+                        .finally(() => {
+                            this._adminDragActive = false;
+                            this._adminSortableRefreshPending = false;
+                            this.scheduleAdminSortableRefresh();
+                        });
+                },
+            }));
+        },
+        initAdminSortables() {
+            if (this._adminDragActive) {
+                this._adminSortableRefreshPending = true;
+                return;
+            }
+            this.clearAdminSortables();
+            if (!this.authenticated || !this.isAdmin || this.view !== "admin" || !window.Sortable || !this.$el) return;
+            const baseOptions = this.sortableBaseOptions();
+            if (this.admin.activeTab === "courses") {
+                this.initCourseSortables(baseOptions);
+            } else if (this.admin.activeTab === "tests") {
+                this.initAdminTestSectionSortable(baseOptions);
+            }
+        },
+        adminDomRoot() {
+            if (this.$el && typeof this.$el.querySelector === "function") return this.$el;
+            return document.getElementById("app") || document;
+        },
+        initCourseSortables(baseOptions) {
+            const root = this.adminDomRoot().querySelector(".admin-course-builder");
+            if (!root) return;
+            const chapterList = root.querySelector('[data-sortable-kind="course-chapters"]');
+            this.addAdminSortable(chapterList, {
+                ...baseOptions,
+                draggable: ".course-chapter-row",
+                handle: ".chapter-drag-handle",
+                onEnd: (event) => this.handleCourseChapterSort(event),
+            });
+            root.querySelectorAll('[data-sortable-kind="course-sections"]').forEach((sectionList) => {
+                this.addAdminSortable(sectionList, {
+                    ...baseOptions,
+                    group: "course-sections",
+                    draggable: ".course-section-row",
+                    handle: ".section-drag-handle",
+                    onEnd: (event) => this.handleCourseSectionSort(event),
+                });
+            });
+            root.querySelectorAll('[data-sortable-kind="course-blocks"]').forEach((blockList) => {
+                this.addAdminSortable(blockList, {
+                    ...baseOptions,
+                    group: "course-blocks",
+                    draggable: ".course-content-item",
+                    handle: ".course-block-drag-handle",
+                    onEnd: (event) => this.handleCourseBlockSort(event),
+                });
+            });
+        },
+        initAdminTestSectionSortable(baseOptions) {
+            const sectionList = this.adminDomRoot().querySelector('[data-sortable-kind="test-sections"]');
+            this.addAdminSortable(sectionList, {
+                ...baseOptions,
+                draggable: ".admin-section-card",
+                handle: ".admin-section-drag-handle",
+                onEnd: (event) => this.handleAdminTestSectionSort(event),
+            });
+        },
+        directChildIds(parent, selector, dataKey) {
+            if (!parent) return [];
+            return Array.from(parent.children || [])
+                .filter((child) => child.matches(selector))
+                .map((child) => Number(child.dataset?.[dataKey] || 0))
+                .filter((id) => Number.isFinite(id) && id > 0);
+        },
+        courseChapterMap(course = this.activeAdminCourse) {
+            return new Map((course?.chapters || []).map((chapter) => [Number(chapter.id), chapter]));
+        },
+        courseSectionMap(course = this.activeAdminCourse) {
+            const sections = new Map();
+            for (const chapter of course?.chapters || []) {
+                for (const section of chapter.sections || []) {
+                    sections.set(Number(section.id), section);
+                }
+            }
+            return sections;
+        },
+        courseBlockMap(course = this.activeAdminCourse) {
+            const blocks = new Map();
+            for (const chapter of course?.chapters || []) {
+                for (const section of chapter.sections || []) {
+                    for (const block of section.blocks || []) {
+                        blocks.set(Number(block.id), block);
+                    }
+                }
+            }
+            return blocks;
+        },
+        handleCourseChapterSort(event) {
+            const course = this.activeAdminCourse;
+            const ids = this.directChildIds(event?.to, ".course-chapter-row", "chapterId");
+            if (!course?.id || !ids.length) return;
+            const byId = this.courseChapterMap(course);
+            const ordered = ids.map((id) => byId.get(id)).filter(Boolean);
+            ordered.forEach((chapter, index) => {
+                chapter.position = index + 1;
+            });
+            course.chapters = ordered;
+            return this.persistCourseChapterOrder(ordered);
+        },
+        async persistCourseChapterOrder(chapters) {
+            if (!chapters.length) return;
+            this.admin.courseSortSaving = true;
+            try {
+                await Promise.all(chapters.map((chapter, index) => this.request("PATCH", `/webapi/admin/course-chapters/${chapter.id}`, {
+                    title: String(chapter.title || "").trim(),
+                    position: index + 1,
+                })));
+            } catch (error) {
+                const message = error.message;
+                try {
+                    await this.loadAdmin();
+                } finally {
+                    this.error = message;
+                }
+            } finally {
+                this.admin.courseSortSaving = false;
+                this.scheduleAdminSortableRefresh();
+            }
+        },
+        handleCourseSectionSort() {
+            const course = this.activeAdminCourse;
+            const root = this.adminDomRoot().querySelector(".admin-course-builder");
+            if (!course?.id || !root) return;
+            const chapterById = this.courseChapterMap(course);
+            const sectionById = this.courseSectionMap(course);
+            const updates = [];
+            root.querySelectorAll('[data-sortable-kind="course-sections"]').forEach((sectionList) => {
+                const chapterId = Number(sectionList.dataset?.chapterId || 0);
+                const chapter = chapterById.get(chapterId);
+                if (!chapter) return;
+                const orderedSections = [];
+                this.directChildIds(sectionList, ".course-section-row", "sectionId").forEach((sectionId, index) => {
+                    const section = sectionById.get(sectionId);
+                    if (!section) return;
+                    section.chapter_id = chapterId;
+                    section.position = index + 1;
+                    orderedSections.push(section);
+                    updates.push({ section, chapterId, position: index + 1 });
+                });
+                chapter.sections = orderedSections;
+            });
+            return this.persistCourseSectionOrder(updates);
+        },
+        async persistCourseSectionOrder(updates) {
+            if (!updates.length) return;
+            this.admin.courseSortSaving = true;
+            try {
+                await Promise.all(updates.map(({ section, chapterId, position }) => this.request("PATCH", `/webapi/admin/course-sections/${section.id}`, {
+                    chapter_id: chapterId,
+                    title: String(section.title || "").trim(),
+                    position,
+                })));
+            } catch (error) {
+                const message = error.message;
+                try {
+                    await this.loadAdmin();
+                } finally {
+                    this.error = message;
+                }
+            } finally {
+                this.admin.courseSortSaving = false;
+                this.scheduleAdminSortableRefresh();
+            }
+        },
+        handleCourseBlockSort() {
+            const course = this.activeAdminCourse;
+            const root = this.adminDomRoot().querySelector(".admin-course-builder");
+            if (!course?.id || !root) return;
+            const sectionById = this.courseSectionMap(course);
+            const blockById = this.courseBlockMap(course);
+            const updates = [];
+            root.querySelectorAll('[data-sortable-kind="course-blocks"]').forEach((blockList) => {
+                const sectionId = Number(blockList.dataset?.sectionId || 0);
+                const section = sectionById.get(sectionId);
+                if (!section) return;
+                const orderedBlocks = [];
+                this.directChildIds(blockList, ".course-content-item", "blockId").forEach((blockId, index) => {
+                    const block = blockById.get(blockId);
+                    if (!block) return;
+                    block.section_id = sectionId;
+                    block.position = index + 1;
+                    orderedBlocks.push(block);
+                    updates.push({ block, sectionId, position: index + 1 });
+                });
+                section.blocks = orderedBlocks;
+            });
+            return this.persistCourseBlockOrder(updates);
+        },
+        courseBlockPayloadFromBlock(block, sectionId, position) {
+            const blockType = String(block?.block_type || "rich_text");
+            return {
+                section_id: Number(sectionId) || Number(block?.section_id) || this.activeAdminCourseFirstSectionId,
+                title: String(block?.title || "").trim(),
+                block_type: blockType,
+                position,
+                required: Boolean(block?.required),
+                content: block?.content && typeof block.content === "object" ? { ...block.content } : {},
+                asset_id: Number(block?.asset?.id) || null,
+                external_url: String(block?.external_url || "").trim() || null,
+                test_config_id: Number(block?.test_config?.id) || null,
+                gate_type: blockType === "assessment" ? String(block?.gate_type || "inline") : "none",
+                completion_threshold_percent: Number(block?.completion_threshold_percent) || 95,
+                max_media_violations: Number(block?.max_media_violations) || 0,
+                xp_reward: Number(block?.xp_reward) || 0,
+            };
+        },
+        async persistCourseBlockOrder(updates) {
+            if (!updates.length) return;
+            this.admin.courseSortSaving = true;
+            try {
+                await Promise.all(updates.map(({ block, sectionId, position }) => this.request(
+                    "PATCH",
+                    `/webapi/admin/course-blocks/${block.id}`,
+                    this.courseBlockPayloadFromBlock(block, sectionId, position)
+                )));
+            } catch (error) {
+                const message = error.message;
+                try {
+                    await this.loadAdmin();
+                } finally {
+                    this.error = message;
+                }
+            } finally {
+                this.admin.courseSortSaving = false;
+                this.scheduleAdminSortableRefresh();
+            }
+        },
+        handleAdminTestSectionSort(event) {
+            const ids = this.directChildIds(event?.to, ".admin-section-card", "sectionId");
+            if (!ids.length) return;
+            const byId = new Map((this.activeAdminTestSections || []).map((section) => [Number(section.id), section]));
+            const updates = [];
+            ids.forEach((sectionId, index) => {
+                const section = byId.get(sectionId);
+                if (!section) return;
+                section.position = index + 1;
+                updates.push({ section, position: index + 1 });
+            });
+            return this.persistAdminTestSectionOrder(updates);
+        },
+        async persistAdminTestSectionOrder(updates) {
+            if (!updates.length) return;
+            try {
+                await Promise.all(updates.map(({ section, position }) => this.request("PATCH", `/webapi/admin/test-sections/${section.id}`, {
+                    title: String(section.title || "").trim(),
+                    questions_per_attempt: Number(section.questions_per_attempt) || 0,
+                    shuffle_questions: Boolean(section.shuffle_questions),
+                    position,
+                })));
+            } catch (error) {
+                const message = error.message;
+                try {
+                    await this.loadAdmin();
+                } finally {
+                    this.error = message;
+                }
+            } finally {
+                this.scheduleAdminSortableRefresh();
+            }
+        },
+        toggleAdminCatalog() {
+            this.admin.catalogCollapsed = !this.admin.catalogCollapsed;
+        },
         pathToView(pathname) {
             const path = String(pathname || "/").replace(/\/+$/, "") || "/";
             if (path === "/profile/settings") return "settings";
@@ -1591,6 +2422,7 @@ createApp({
             this.dashboard.comments_by_test = {};
             this.view = "test";
             window.history.pushState({}, "", "/test");
+            this.queueViewAnimation();
         },
         enterAssignmentMode(assignment) {
             const test = {
@@ -1626,6 +2458,7 @@ createApp({
             this.view = "course";
             window.history.pushState({}, "", `/courses/${courseId}`);
             await this.loadCourseDetail(courseId);
+            this.queueViewAnimation();
         },
         async loadCourseDetail(courseId = this.courseSession.course_id) {
             if (!courseId) return;
@@ -1669,6 +2502,7 @@ createApp({
         selectCourseBlock(block) {
             if (!block || block.locked) return;
             this.courseSession.active_block_id = Number(block.id) || 0;
+            this.animateCourseBlockChange();
         },
         courseBlockIcon(block) {
             const type = block?.block_type || "";
@@ -1695,6 +2529,7 @@ createApp({
                 });
                 this.courseSession.course = course;
                 await this.loadDashboard();
+                this.animateCourseBlockChange();
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -1786,6 +2621,7 @@ createApp({
                     window.history.pushState({}, "", "/test");
                 }
                 this.startTestTimer();
+                this.queueViewAnimation();
             } catch (error) {
                 this.error = error.message;
                 this.testSession.loading = false;
@@ -1971,6 +2807,7 @@ createApp({
             this.recordQuestionTime();
             this.testSession.current_index = index;
             this.testSession.question_started_at = Date.now();
+            this.animateTestQuestionChange();
         },
         openSubmitConfirm() {
             if (!this.testSession.active || this.testSession.submitting || this.testSession.result) return;
@@ -2004,6 +2841,7 @@ createApp({
                     await this.loadCourseDetail(this.testSession.test.course_id);
                 }
                 await this.loadDashboard();
+                this.queueViewAnimation();
                 this.success = reason === "timer" ? "Time is up. Test submitted." : "Test submitted.";
             } catch (error) {
                 this.error = error.message;
@@ -2991,7 +3829,13 @@ createApp({
         },
         selectAdminCourse(courseId) {
             this.admin.selectedCourseId = Number(courseId) || 0;
+            this.admin.coursePreviewBlockId = 0;
             this.admin.courseModalOpen = false;
+            this.admin.courseChapterCreateModalOpen = false;
+            this.admin.courseChapterModalOpen = false;
+            this.admin.courseSectionCreateModalOpen = false;
+            this.admin.courseSectionModalOpen = false;
+            this.admin.courseBlockModalOpen = false;
             this.prepareCourseForm(this.activeAdminCourse || null);
         },
         openCreateCourseMode() {
@@ -2999,6 +3843,7 @@ createApp({
         },
         openCreateCourseModal() {
             this.admin.selectedCourseId = 0;
+            this.admin.coursePreviewBlockId = 0;
             this.prepareCourseForm(null);
             this.admin.courseModalOpen = true;
         },
@@ -3018,6 +3863,12 @@ createApp({
         },
         clearCourseEditor() {
             this.admin.courseModalOpen = false;
+            this.admin.courseChapterCreateModalOpen = false;
+            this.admin.courseChapterModalOpen = false;
+            this.admin.courseSectionCreateModalOpen = false;
+            this.admin.courseSectionModalOpen = false;
+            this.admin.courseBlockModalOpen = false;
+            this.admin.coursePreviewBlockId = 0;
             this.admin.courseFormMode = "idle";
             this.admin.courseForm = {
                 id: 0,
@@ -3031,6 +3882,8 @@ createApp({
                 strict_media: true,
                 max_media_violations: 3,
             };
+            this.admin.chapterForm = { title: "", position: "" };
+            this.admin.courseSectionForm = { chapter_id: 0, title: "", position: "" };
             this.resetCourseBlockForm();
         },
         prepareCourseForm(course = null) {
@@ -3067,6 +3920,7 @@ createApp({
                 xp_reward: 10,
             };
             this.admin.courseBlockDraftOpen = false;
+            this.admin.courseBlockModalOpen = false;
         },
         courseBlockKindLabel(blockOrType) {
             const type = typeof blockOrType === "string" ? blockOrType : blockOrType?.block_type;
@@ -3080,6 +3934,48 @@ createApp({
             };
             return labels[type] || "Content";
         },
+        courseVisibilityLabel(value) {
+            const labels = {
+                private: "Private",
+                assignment_only: "Assignment only",
+                public: "Public",
+            };
+            return labels[value] || "Private";
+        },
+        courseBlockRequirementLabel(block) {
+            return block?.required ? "Required" : "Optional";
+        },
+        courseBlockCompletionLabel(block) {
+            const threshold = Number(block?.completion_threshold_percent) || 0;
+            if (block?.block_type === "assessment") {
+                const gateLabels = {
+                    pre_test: "Pre-test",
+                    inline: "In section",
+                    final: "Final",
+                    after_completion: "After completion",
+                };
+                return gateLabels[block?.gate_type] || "Assessment";
+            }
+            if (block?.block_type === "video" && threshold > 0) return `${threshold}% watched`;
+            return threshold > 0 ? `${threshold}% completion` : "Completion";
+        },
+        courseBlockMediaUrl(block) {
+            return block?.asset?.url || block?.external_url || "";
+        },
+        courseAssessmentLabel(block) {
+            const test = block?.test_config;
+            if (!test) return "No assessment selected";
+            return `${test.topic_name || "Assessment"} - ${test.level_name || "Level"}`;
+        },
+        isCoursePreviewBlock(block) {
+            const preview = this.activeAdminCoursePreviewBlock;
+            return Boolean(preview?.id && block?.id && Number(preview.id) === Number(block.id));
+        },
+        selectCoursePreviewBlock(block) {
+            const blockId = Number(block?.id) || 0;
+            if (!blockId) return;
+            this.admin.coursePreviewBlockId = blockId;
+        },
         startCourseContentItem(section, blockType = "rich_text") {
             const sectionId = Number(section?.id) || this.activeAdminCourseFirstSectionId;
             this.resetCourseBlockForm();
@@ -3088,8 +3984,10 @@ createApp({
             this.admin.courseBlockForm.gate_type = blockType === "assessment" ? "inline" : "none";
             if (blockType === "assessment") this.admin.courseBlockForm.required = true;
             this.admin.courseBlockDraftOpen = true;
+            this.admin.courseBlockModalOpen = true;
         },
         editCourseBlock(block) {
+            this.selectCoursePreviewBlock(block);
             this.admin.courseBlockDraftOpen = false;
             this.admin.courseBlockForm = {
                 id: Number(block?.id) || 0,
@@ -3107,15 +4005,61 @@ createApp({
                 max_media_violations: Number(block?.max_media_violations) || 3,
                 xp_reward: Number(block?.xp_reward) || 10,
             };
+            this.admin.courseBlockModalOpen = true;
         },
-        isCourseBlockDraftForSection(section) {
-            return Boolean(this.admin.courseBlockDraftOpen)
-                && !Number(this.admin.courseBlockForm.id)
-                && Number(this.admin.courseBlockForm.section_id) === Number(section?.id);
+        closeCourseBlockModal() {
+            this.resetCourseBlockForm();
         },
-        isCourseBlockEditing(block) {
-            return !this.admin.courseBlockDraftOpen
-                && Number(this.admin.courseBlockForm.id) === Number(block?.id);
+        openCourseChapterCreateModal() {
+            if (!this.activeAdminCourse?.id) return;
+            this.admin.chapterForm = {
+                title: "",
+                position: this.activeAdminCourseChapters.length + 1,
+            };
+            this.admin.courseChapterCreateModalOpen = true;
+        },
+        closeCourseChapterCreateModal() {
+            this.admin.courseChapterCreateModalOpen = false;
+            this.admin.chapterForm = { title: "", position: "" };
+        },
+        openCourseChapterEditModal(chapter) {
+            if (!chapter?.id) return;
+            this.admin.courseChapterEditForm = {
+                id: Number(chapter.id) || 0,
+                title: String(chapter.title || ""),
+                position: Number(chapter.position) || "",
+            };
+            this.admin.courseChapterModalOpen = true;
+        },
+        closeCourseChapterEditModal() {
+            this.admin.courseChapterModalOpen = false;
+            this.admin.courseChapterEditForm = { id: 0, title: "", position: "" };
+        },
+        openCourseSectionCreateModal(chapter) {
+            if (!chapter?.id) return;
+            this.admin.courseSectionForm = {
+                chapter_id: Number(chapter.id) || 0,
+                title: "",
+                position: (chapter.sections || []).length + 1,
+            };
+            this.admin.courseSectionCreateModalOpen = true;
+        },
+        closeCourseSectionCreateModal() {
+            this.admin.courseSectionCreateModalOpen = false;
+            this.admin.courseSectionForm = { chapter_id: 0, title: "", position: "" };
+        },
+        openCourseSectionEditModal(section) {
+            if (!section?.id) return;
+            this.admin.courseSectionEditForm = {
+                id: Number(section.id) || 0,
+                title: String(section.title || ""),
+                position: Number(section.position) || "",
+            };
+            this.admin.courseSectionModalOpen = true;
+        },
+        closeCourseSectionEditModal() {
+            this.admin.courseSectionModalOpen = false;
+            this.admin.courseSectionEditForm = { id: 0, title: "", position: "" };
         },
         courseSectionContentCount(section) {
             return Array.isArray(section?.blocks) ? section.blocks.length : 0;
@@ -3198,7 +4142,7 @@ createApp({
                     title,
                     position: Number(this.admin.chapterForm.position) || null,
                 });
-                this.admin.chapterForm = { title: "", position: "" };
+                this.closeCourseChapterCreateModal();
                 await this.loadAdmin();
             } catch (error) {
                 this.error = error.message;
@@ -3216,34 +4160,16 @@ createApp({
                     title,
                     position: Number(this.admin.courseSectionForm.position) || null,
                 });
-                this.admin.courseSectionForm = { chapter_id: 0, title: "", position: "" };
+                this.closeCourseSectionCreateModal();
                 await this.loadAdmin();
             } catch (error) {
                 this.error = error.message;
             } finally {
                 this.busy = false;
+                this.scheduleAdminSortableRefresh();
             }
         },
-        async saveCourseSectionForChapter(chapter) {
-            const chapterId = Number(chapter?.id) || 0;
-            const title = String(chapter?.new_section_title || "").trim();
-            if (!chapterId || !title) return;
-            this.busy = true;
-            try {
-                await this.request("POST", `/webapi/admin/course-chapters/${chapterId}/sections`, {
-                    title,
-                    position: Number(chapter?.new_section_position) || null,
-                });
-                chapter.new_section_title = "";
-                chapter.new_section_position = "";
-                await this.loadAdmin();
-            } catch (error) {
-                this.error = error.message;
-            } finally {
-                this.busy = false;
-            }
-        },
-        async updateCourseChapter(chapter) {
+        async updateCourseChapter(chapter = this.admin.courseChapterEditForm) {
             const chapterId = Number(chapter?.id) || 0;
             const title = String(chapter?.title || "").trim();
             if (!chapterId || !title) return;
@@ -3254,6 +4180,7 @@ createApp({
                     position: Number(chapter?.position) || null,
                 });
                 this.success = "Chapter updated.";
+                this.closeCourseChapterEditModal();
                 await this.loadAdmin();
             } catch (error) {
                 this.error = error.message;
@@ -3261,7 +4188,7 @@ createApp({
                 this.busy = false;
             }
         },
-        async updateCourseSection(section) {
+        async updateCourseSection(section = this.admin.courseSectionEditForm) {
             const sectionId = Number(section?.id) || 0;
             const title = String(section?.title || "").trim();
             if (!sectionId || !title) return;
@@ -3272,6 +4199,7 @@ createApp({
                     position: Number(section?.position) || null,
                 });
                 this.success = "Section updated.";
+                this.closeCourseSectionEditModal();
                 await this.loadAdmin();
             } catch (error) {
                 this.error = error.message;
@@ -3304,6 +4232,7 @@ createApp({
                 this.error = "Content item needs a section and title.";
                 return;
             }
+            const previewBlockId = Number(this.admin.courseBlockForm.id) || 0;
             this.clearNotices();
             this.busy = true;
             try {
@@ -3316,6 +4245,7 @@ createApp({
                 }
                 this.resetCourseBlockForm();
                 await this.loadAdmin();
+                if (previewBlockId) this.admin.coursePreviewBlockId = previewBlockId;
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -3324,11 +4254,13 @@ createApp({
         },
         async deleteCourseBlock(block) {
             if (!block?.id) return;
+            const deletingPreview = Number(this.admin.coursePreviewBlockId) === Number(block.id);
             this.busy = true;
             try {
                 await this.request("DELETE", `/webapi/admin/course-blocks/${block.id}`);
                 this.success = "Content item deleted.";
                 await this.loadAdmin();
+                if (deletingPreview) this.admin.coursePreviewBlockId = 0;
                 this.resetCourseBlockForm();
             } catch (error) {
                 this.error = error.message;
@@ -3626,6 +4558,7 @@ createApp({
                 this.view = this.pathToView(window.location.pathname);
                 if (this.view === "admin" && !this.isAdmin) this.view = "dashboard";
                 await this.loadForCurrentView();
+                this.queueViewAnimation();
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -3649,6 +4582,7 @@ createApp({
                 window.history.pushState({}, "", this.viewToPath(view));
             }
             await this.loadForCurrentView();
+            this.queueViewAnimation();
         },
         async loadForCurrentView() {
             if (this.view === "publicProfile") {
@@ -3699,6 +4633,7 @@ createApp({
                 if (this.view === "admin" && !this.isAdmin) this.view = "dashboard";
                 window.history.replaceState({}, "", this.viewToPath(this.view));
                 await this.loadForCurrentView();
+                this.queueViewAnimation();
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -3987,6 +4922,7 @@ createApp({
                 this.error = error.message;
             } finally {
                 this.busy = false;
+                this.scheduleAdminSortableRefresh();
             }
         },
         async createUser() {
@@ -4093,6 +5029,7 @@ createApp({
     },
     async mounted() {
         this.initTheme();
+        this.initMotionSystem();
         window.addEventListener("popstate", async () => {
             if (this.testSession.active && !this.testSession.result) {
                 await this.reportTestViolation("browser_navigation");
@@ -4110,9 +5047,13 @@ createApp({
         document.addEventListener("paste", this.handleBlockedTestAction);
         document.addEventListener("keydown", this.handleGlobalKeydown, true);
         await this.bootstrap();
+        this.scheduleAdminSortableRefresh();
     },
     beforeUnmount() {
+        this.clearAllNotificationTimers();
         this.clearTestTimer();
+        this.destroyMotionSystem();
+        this.destroyAdminSortables();
         document.removeEventListener("visibilitychange", this.handleTestVisibilityChange);
         window.removeEventListener("blur", this.handleTestWindowBlur);
         window.removeEventListener("pagehide", this.handleTestPageHide);

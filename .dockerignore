@@ -1,0 +1,13 @@
+.git
+.pytest_cache
+.tmp
+.tmp-runtime
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.log
+.env
+static/uploads
+tmp-*.png
+

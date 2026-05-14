@@ -2509,6 +2509,7 @@ class CourseChapterIn(BaseModel):
 
 
 class CourseSectionIn(BaseModel):
+    chapter_id: int | None = Field(default=None, ge=1)
     title: str = Field(min_length=1, max_length=220)
     position: int | None = Field(default=None, ge=1, le=1000)
 
@@ -4636,13 +4637,21 @@ def admin_update_course_section(
     section = db.get(CourseSection, section_id)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found.")
+    course = section.chapter.course
+    if payload.chapter_id is not None and int(payload.chapter_id) != int(section.chapter_id):
+        target_chapter = db.get(CourseChapter, payload.chapter_id)
+        if target_chapter is None:
+            raise HTTPException(status_code=404, detail="Chapter not found.")
+        if int(target_chapter.course_id) != int(course.id):
+            raise HTTPException(status_code=400, detail="Sections can only move inside the same course.")
+        section.chapter_id = target_chapter.id
     section.title = payload.title.strip()
     if payload.position is not None:
         section.position = payload.position
-    section.chapter.course.updated_at = dt.datetime.utcnow()
+    course.updated_at = dt.datetime.utcnow()
     db.commit()
-    db.refresh(section.chapter.course)
-    return serialize_course(db, section.chapter.course, include_structure=True)
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
 
 
 def normalize_course_block_payload(db: Session, payload: CourseBlockIn) -> dict:

@@ -15,9 +15,12 @@ const PUBLIC_PROFILE_COLOR_DEFAULTS = Object.freeze({
 
 const PUBLIC_PROFILE_COSMETIC_DEFAULTS = Object.freeze({
     public_profile_panel_opacity: 94,
+    public_profile_block_opacity: 88,
     public_profile_background_dim: 60,
     public_profile_background_blur: 0,
     public_profile_banner_height: 160,
+    public_profile_banner_opacity: 58,
+    public_profile_banner_depth: 360,
     public_profile_card_radius: 8,
     public_profile_content_width: 1120,
     public_profile_section_gap: 18,
@@ -26,13 +29,44 @@ const PUBLIC_PROFILE_COSMETIC_DEFAULTS = Object.freeze({
 });
 
 const PUBLIC_PROFILE_SECTION_DEFS = Object.freeze([
-    { key: "stats", label: "Score infographics", flag: "public_profile_show_stats", icon: "bi-speedometer2" },
+    { key: "score", label: "Score ring", flag: "public_profile_show_score", icon: "bi-speedometer2" },
+    { key: "outcomes", label: "Outcome mix", flag: "public_profile_show_outcomes", icon: "bi-pie-chart" },
+    { key: "totals", label: "Attempt totals", flag: "public_profile_show_totals", icon: "bi-123" },
     { key: "topics", label: "Topic map", flag: "public_profile_show_topics", icon: "bi-diagram-3" },
     { key: "weekly", label: "Weekly activity", flag: "public_profile_show_weekly", icon: "bi-calendar-week" },
     { key: "recent", label: "Recent attempts", flag: "public_profile_show_recent", icon: "bi-clock-history" },
     { key: "achievements", label: "Achievements", flag: "show_public_awards", icon: "bi-award" },
 ]);
 const PUBLIC_PROFILE_DEFAULT_SECTION_ORDER = PUBLIC_PROFILE_SECTION_DEFS.map((item) => item.key).join(",");
+const PUBLIC_PROFILE_SCORE_SECTION_KEYS = Object.freeze(["score", "outcomes", "totals"]);
+const PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT = 6;
+const PUBLIC_PROFILE_RECENT_ATTEMPTS_MAX = 20;
+const PUBLIC_PROFILE_SECTION_LAYOUT_DEFAULTS = Object.freeze({
+    score: { width: "half", density: "normal", align: "stretch" },
+    outcomes: { width: "half", density: "normal", align: "stretch" },
+    totals: { width: "full", density: "compact", align: "stretch" },
+    topics: { width: "full", density: "normal", align: "stretch" },
+    weekly: { width: "half", density: "normal", align: "stretch" },
+    recent: { width: "half", density: "normal", align: "stretch" },
+    achievements: { width: "full", density: "compact", align: "stretch" },
+});
+const PUBLIC_PROFILE_SECTION_WIDTH_OPTIONS = Object.freeze([
+    { value: "full", label: "Full", span: 12 },
+    { value: "wide", label: "Wide", span: 8 },
+    { value: "half", label: "Half", span: 6 },
+    { value: "third", label: "Third", span: 4 },
+]);
+const PUBLIC_PROFILE_SECTION_DENSITY_OPTIONS = Object.freeze([
+    { value: "compact", label: "Compact", min: 76, padding: 10 },
+    { value: "normal", label: "Normal", min: 112, padding: 14 },
+    { value: "tall", label: "Tall", min: 176, padding: 18 },
+]);
+const PUBLIC_PROFILE_SECTION_ALIGN_OPTIONS = Object.freeze([
+    { value: "stretch", label: "Stretch" },
+    { value: "left", label: "Left" },
+    { value: "center", label: "Center" },
+    { value: "right", label: "Right" },
+]);
 const PUBLIC_PROFILE_ANIMATION_OPTIONS = Object.freeze([
     { value: "none", label: "None" },
     { value: "breath", label: "Calm breath" },
@@ -110,13 +144,19 @@ createApp({
                 loading: false,
                 course_id: 0,
                 course: null,
+                mode: "home",
                 active_block_id: 0,
                 media_watch: {},
+                block_responses: {},
             },
             dashboard: {
                 profile: {
                     user: { credits: 0 },
                     tests_done: 0,
+                    passed_tests: 0,
+                    failed_tests: 0,
+                    disqualified_tests: 0,
+                    abandoned_tests: 0,
                     success_rate_percent: 0,
                 },
                 social_dashboard: {
@@ -137,6 +177,8 @@ createApp({
                     tests_done: 0,
                     passed_tests: 0,
                     failed_tests: 0,
+                    disqualified_tests: 0,
+                    abandoned_tests: 0,
                     success_rate_percent: 0,
                 },
                 my_results: [],
@@ -158,12 +200,17 @@ createApp({
                     ...PUBLIC_PROFILE_COLOR_DEFAULTS,
                     ...PUBLIC_PROFILE_COSMETIC_DEFAULTS,
                     public_profile_section_order: PUBLIC_PROFILE_DEFAULT_SECTION_ORDER,
+                    public_profile_section_layout: JSON.parse(JSON.stringify(PUBLIC_PROFILE_SECTION_LAYOUT_DEFAULTS)),
                     public_profile_show_avatar: true,
                     public_profile_show_banner: true,
                     public_profile_show_bio: true,
                     public_profile_show_stats: true,
+                    public_profile_show_score: true,
+                    public_profile_show_outcomes: true,
+                    public_profile_show_totals: true,
                     public_profile_show_topics: true,
                     public_profile_show_recent: true,
+                    public_profile_recent_attempts_limit: PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT,
                     public_profile_show_weekly: true,
                     public_profile_show_email: false,
                     public_profile_show_role: true,
@@ -171,6 +218,7 @@ createApp({
                 profile_picture_uploading: false,
                 profile_background_uploading: false,
                 profile_page_background_uploading: false,
+                selected_profile_section_key: "score",
             },
             publicProfile: {
                 loading: false,
@@ -256,20 +304,57 @@ createApp({
                 },
                 courseFormMode: "idle",
                 courseModalOpen: false,
+                courseOverviewModalOpen: false,
+                courseAuthoringModalOpen: false,
+                courseBuilderTab: "overview",
+                courseReadiness: null,
+                courseLearners: [],
+                courseAnalytics: null,
+                courseActivity: [],
+                courseLaunchForm: {
+                    access_mode: "private",
+                    title: "",
+                    deadline_at: "",
+                    user_ids: [],
+                    group_ids: [],
+                },
+                courseLaunchUserSearch: "",
+                courseLaunchGroupSearch: "",
+                courseAuthoringForm: {
+                    title: "",
+                    audience: "",
+                    goal: "",
+                    level: "",
+                    duration_minutes: 120,
+                    skills_text: "",
+                },
+                courseAuthoringSuggestion: null,
                 courseForm: {
                     id: 0,
                     title: "",
+                    subtitle: "",
                     summary: "",
+                    level: "",
+                    language: "English",
+                    instructor_name: "",
+                    estimated_minutes: 0,
+                    skills_text: "",
+                    learning_objectives_text: "",
                     visibility: "private",
                     status: "draft",
                     cover_url: "",
                     xp_reward: 100,
                     completion_badge_enabled: true,
-                    strict_media: true,
+                    certificate_enabled: false,
+                    badge_enabled: true,
+                    strict_media: false,
                     max_media_violations: 3,
                 },
                 chapterForm: {
                     title: "",
+                    description: "",
+                    estimated_minutes: 0,
+                    learning_objectives_text: "",
                     position: "",
                 },
                 courseChapterCreateModalOpen: false,
@@ -277,11 +362,16 @@ createApp({
                 courseChapterEditForm: {
                     id: 0,
                     title: "",
+                    description: "",
+                    estimated_minutes: 0,
+                    learning_objectives_text: "",
                     position: "",
                 },
                 courseSectionForm: {
                     chapter_id: 0,
                     title: "",
+                    description: "",
+                    estimated_minutes: 0,
                     position: "",
                 },
                 courseSectionCreateModalOpen: false,
@@ -289,27 +379,43 @@ createApp({
                 courseSectionEditForm: {
                     id: 0,
                     title: "",
+                    description: "",
+                    estimated_minutes: 0,
                     position: "",
                 },
                 courseBlockForm: {
                     id: 0,
                     section_id: 0,
                     title: "",
+                    description: "",
                     block_type: "rich_text",
                     required: true,
                     content_html: "",
+                    project_instructions: "",
+                    discussion_prompt: "",
+                    estimated_minutes: 0,
+                    alt_text: "",
+                    transcript: "",
+                    source_label: "",
+                    rubric_text: "",
+                    completion_rule: "manual",
                     external_url: "",
                     asset_id: 0,
                     asset_label: "",
                     test_config_id: 0,
                     gate_type: "none",
                     completion_threshold_percent: 95,
+                    strict_media: false,
                     max_media_violations: 3,
                     xp_reward: 10,
                 },
                 courseBlockDraftOpen: false,
                 courseBlockModalOpen: false,
+                courseBlockFocusField: "",
                 coursePreviewBlockId: 0,
+                coursePreviewCollapsed: false,
+                coursePreviewWidth: 390,
+                coursePreviewResizing: false,
                 courseAssetUploading: false,
                 courseSortSaving: false,
                 analyticsTestConfigId: 0,
@@ -532,6 +638,8 @@ createApp({
             const successRate = Number(profile.success_rate_percent) || 0;
             const passed = Number(profile.passed_tests) || Math.round((testsDone * successRate) / 100);
             const failed = Number(profile.failed_tests) || Math.max(testsDone - passed, 0);
+            const disqualified = Number(profile.disqualified_tests) || 0;
+            const abandoned = Number(profile.abandoned_tests) || 0;
             const activeTests = this.dashboard?.social_dashboard?.tests?.length || 0;
             const credits = Number(user.credits) || 0;
             return {
@@ -539,6 +647,8 @@ createApp({
                 successRate,
                 passed,
                 failed,
+                disqualified,
+                abandoned,
                 activeTests,
                 credits,
             };
@@ -557,6 +667,8 @@ createApp({
                 testsDone: Number(profile.tests_done) || 0,
                 passed: Number(profile.passed_tests) || 0,
                 failed: Number(profile.failed_tests) || 0,
+                disqualified: Number(profile.disqualified_tests) || 0,
+                abandoned: Number(profile.abandoned_tests) || 0,
                 successRate: Number(profile.success_rate_percent) || 0,
             };
         },
@@ -590,21 +702,29 @@ createApp({
                 warningColor: data.public_profile_warning_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_warning_color,
                 bannerOverlayColor: data.public_profile_banner_overlay_color || PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_banner_overlay_color,
                 panelOpacity: Number(data.public_profile_panel_opacity ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_panel_opacity),
+                blockOpacity: Number(data.public_profile_block_opacity ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_block_opacity),
                 backgroundDim: Number(data.public_profile_background_dim ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_background_dim),
                 backgroundBlur: Number(data.public_profile_background_blur ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_background_blur),
                 bannerHeight: Number(data.public_profile_banner_height ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_banner_height),
+                bannerOpacity: Number(data.public_profile_banner_opacity ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_banner_opacity),
+                bannerDepth: Number(data.public_profile_banner_depth ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_banner_depth),
                 cardRadius: Number(data.public_profile_card_radius ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_card_radius),
                 contentWidth: Number(data.public_profile_content_width ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_content_width),
                 sectionGap: Number(data.public_profile_section_gap ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_section_gap),
                 avatarShape: data.public_profile_avatar_shape || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_avatar_shape,
                 animationStyle: data.public_profile_animation_style || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_animation_style,
                 sectionOrder: data.public_profile_section_order || PUBLIC_PROFILE_DEFAULT_SECTION_ORDER,
+                sectionLayout: this.normalizedPublicProfileSectionLayout(data.public_profile_section_layout),
                 showAvatar: data.public_profile_show_avatar !== false,
                 showBanner: data.public_profile_show_banner !== false,
                 showBio: data.public_profile_show_bio !== false,
                 showStats: data.public_profile_show_stats !== false,
+                showScore: (data.public_profile_show_score ?? data.public_profile_show_stats) !== false,
+                showOutcomes: (data.public_profile_show_outcomes ?? data.public_profile_show_stats) !== false,
+                showTotals: (data.public_profile_show_totals ?? data.public_profile_show_stats) !== false,
                 showTopics: data.public_profile_show_topics !== false,
                 showRecent: data.public_profile_show_recent !== false,
+                recentAttemptsLimit: this.publicProfileRecentAttemptsLimit(data.public_profile_recent_attempts_limit),
                 showWeekly: data.public_profile_show_weekly !== false,
                 showEmail: Boolean(data.public_profile_show_email),
                 showRole: data.public_profile_show_role !== false,
@@ -612,6 +732,7 @@ createApp({
                 passed: Number(data.passed_tests) || 0,
                 failed: Number(data.failed_tests) || 0,
                 disqualified: Number(data.disqualified_tests) || 0,
+                abandoned: Number(data.abandoned_tests) || 0,
                 successRate: Number(data.success_rate_percent) || 0,
                 averageScore: Number(data.average_score_percent) || 0,
                 bestScore: Number(data.best_score_percent) || 0,
@@ -635,9 +756,12 @@ createApp({
                 "--public-warning-color": color(this.publicProfileStats.warningColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_warning_color),
                 "--public-banner-overlay-color": color(this.publicProfileStats.bannerOverlayColor, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_banner_overlay_color),
                 "--public-panel-opacity": `${Math.min(Math.max(Number(this.publicProfileStats.panelOpacity) || 94, 55), 100)}%`,
+                "--public-block-opacity": `${Math.min(Math.max(Number(this.publicProfileStats.blockOpacity) || 88, 20), 100)}%`,
                 "--public-background-dim": `${Math.min(Math.max(Number(this.publicProfileStats.backgroundDim) || 0, 0), 90)}%`,
                 "--public-background-blur": `${Math.min(Math.max(Number(this.publicProfileStats.backgroundBlur) || 0, 0), 20)}px`,
                 "--public-banner-height": `${Math.min(Math.max(Number(this.publicProfileStats.bannerHeight) || 160, 80), 320)}px`,
+                "--public-banner-opacity": `${Math.min(Math.max(Number(this.publicProfileStats.bannerOpacity) || 0, 0), 100)}%`,
+                "--public-banner-depth": `${Math.min(Math.max(Number(this.publicProfileStats.bannerDepth) || 360, 120), 900)}px`,
                 "--public-card-radius": `${Math.min(Math.max(Number(this.publicProfileStats.cardRadius) || 0, 0), 20)}px`,
                 "--public-content-width": `${Math.min(Math.max(Number(this.publicProfileStats.contentWidth) || 1120, 760), 1400)}px`,
                 "--public-section-gap": `${Math.min(Math.max(Number(this.publicProfileStats.sectionGap) || 18, 8), 32)}px`,
@@ -647,6 +771,13 @@ createApp({
             const raw = String(this.publicProfileStats.backgroundUrl || "").replace(/["\\\n\r]/g, "");
             if (!raw) return {};
             return { backgroundImage: `linear-gradient(90deg, color-mix(in srgb, var(--public-banner-overlay-color) 42%, transparent), color-mix(in srgb, var(--public-banner-overlay-color) 10%, transparent)), url("${raw}")` };
+        },
+        publicProfileShellStyle() {
+            const raw = String(this.publicProfileStats.backgroundUrl || "").replace(/["\\\n\r]/g, "");
+            if (!this.publicProfileStats.showBanner || !raw) return {};
+            return {
+                "--public-cover-background": `linear-gradient(180deg, color-mix(in srgb, var(--public-banner-overlay-color) 34%, transparent), color-mix(in srgb, var(--public-panel-color) 82%, transparent)), url("${raw}")`,
+            };
         },
         publicProfilePageBackgroundStyle() {
             const raw = String(this.publicProfileStats.pageBackgroundUrl || "").replace(/["\\\n\r]/g, "");
@@ -666,11 +797,13 @@ createApp({
         publicProfileOutcomeBreakdown() {
             const stats = this.publicProfileStats;
             const disqualified = Math.max(Number(stats.disqualified) || 0, 0);
-            const failedOnly = Math.max((Number(stats.failed) || 0) - disqualified, 0);
+            const abandoned = Math.max(Number(stats.abandoned) || 0, 0);
+            const failedOnly = Math.max(Number(stats.failed) || 0, 0);
             const items = [
                 { key: "pass", label: "Passed", count: Number(stats.passed) || 0 },
                 { key: "fail", label: "Failed", count: failedOnly },
                 { key: "dq", label: "Disqualified", count: disqualified },
+                { key: "abandoned", label: "Abandoned", count: abandoned },
             ];
             const total = Math.max(items.reduce((sum, item) => sum + item.count, 0), 1);
             return items.map((item) => ({
@@ -698,12 +831,13 @@ createApp({
             });
         },
         publicProfileRecentRows() {
-            return this.publicProfileStats.recentResults.slice(0, 6).map((item) => ({
+            return this.publicProfileStats.recentResults.slice(0, this.publicProfileStats.recentAttemptsLimit).map((item) => ({
                 topic: item.topic_name || "General",
                 level: item.level_name || "Assessment",
                 score: Math.round(Number(item.success_percent) || 0),
                 passed: Boolean(item.passed),
                 disqualified: Boolean(item.disqualified),
+                abandoned: Boolean(item.abandoned),
                 endedAt: item.ended_at || "",
             }));
         },
@@ -737,7 +871,9 @@ createApp({
         },
         publicProfileSectionBlocks() {
             const visibleByKey = {
-                stats: this.publicProfileStats.showStats,
+                score: this.publicProfileStats.showScore,
+                outcomes: this.publicProfileStats.showOutcomes,
+                totals: this.publicProfileStats.showTotals,
                 topics: this.publicProfileStats.showTopics,
                 weekly: this.publicProfileStats.showWeekly,
                 recent: this.publicProfileStats.showRecent,
@@ -746,10 +882,23 @@ createApp({
             return this.normalizedPublicProfileSectionKeys(this.publicProfileStats.sectionOrder)
                 .map((key) => PUBLIC_PROFILE_SECTION_DEFS.find((item) => item.key === key))
                 .filter(Boolean)
-                .filter((item) => visibleByKey[item.key] !== false);
+                .filter((item) => visibleByKey[item.key] !== false)
+                .map((item) => ({
+                    ...item,
+                    layout: this.publicProfileSectionLayout(item.key, this.publicProfileStats.sectionLayout),
+                }));
         },
         publicProfileSectionOptions() {
             return PUBLIC_PROFILE_SECTION_DEFS;
+        },
+        publicProfileSectionWidthOptions() {
+            return PUBLIC_PROFILE_SECTION_WIDTH_OPTIONS;
+        },
+        publicProfileSectionDensityOptions() {
+            return PUBLIC_PROFILE_SECTION_DENSITY_OPTIONS;
+        },
+        publicProfileSectionAlignOptions() {
+            return PUBLIC_PROFILE_SECTION_ALIGN_OPTIONS;
         },
         settingsColorControls() {
             return [
@@ -774,9 +923,12 @@ createApp({
         settingsCosmeticControls() {
             return [
                 { field: "public_profile_panel_opacity", label: "Panel opacity", min: 55, max: 100, suffix: "%" },
+                { field: "public_profile_block_opacity", label: "Block opacity", min: 20, max: 100, suffix: "%" },
                 { field: "public_profile_background_dim", label: "Background dim", min: 0, max: 90, suffix: "%" },
                 { field: "public_profile_background_blur", label: "Background blur", min: 0, max: 20, suffix: "px" },
                 { field: "public_profile_banner_height", label: "Banner height", min: 80, max: 320, suffix: "px" },
+                { field: "public_profile_banner_opacity", label: "Banner opacity", min: 0, max: 100, suffix: "%" },
+                { field: "public_profile_banner_depth", label: "Banner depth", min: 120, max: 900, suffix: "px" },
                 { field: "public_profile_card_radius", label: "Corner radius", min: 0, max: 20, suffix: "px" },
                 { field: "public_profile_content_width", label: "Content width", min: 760, max: 1400, suffix: "px" },
                 { field: "public_profile_section_gap", label: "Section gap", min: 8, max: 32, suffix: "px" },
@@ -787,6 +939,7 @@ createApp({
                 "public_profile_content_width",
                 "public_profile_section_gap",
                 "public_profile_banner_height",
+                "public_profile_banner_depth",
                 "public_profile_card_radius",
             ]);
             return this.settingsCosmeticControls.filter((item) => primary.has(item.field));
@@ -814,6 +967,9 @@ createApp({
                 "--settings-preview-warning": color(form.public_profile_warning_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_warning_color),
                 "--settings-preview-overlay": color(form.public_profile_banner_overlay_color, PUBLIC_PROFILE_COLOR_DEFAULTS.public_profile_banner_overlay_color),
                 "--settings-preview-panel-opacity": `${number("public_profile_panel_opacity", 94, 55, 100)}%`,
+                "--settings-preview-block-opacity": `${number("public_profile_block_opacity", 88, 20, 100)}%`,
+                "--settings-preview-banner-opacity": `${number("public_profile_banner_opacity", 58, 0, 100)}%`,
+                "--settings-preview-banner-depth": `${Math.round(number("public_profile_banner_depth", 360, 120, 900) * 0.28)}px`,
                 "--settings-preview-radius": `${number("public_profile_card_radius", 8, 0, 20)}px`,
                 "--settings-preview-gap": `${number("public_profile_section_gap", 18, 8, 32) / 2}px`,
             };
@@ -822,7 +978,7 @@ createApp({
             const raw = String(this.settings.form.public_profile_background_url || "").replace(/["\\\n\r]/g, "");
             if (!raw) return {};
             return {
-                backgroundImage: `linear-gradient(90deg, color-mix(in srgb, var(--settings-preview-overlay) 44%, transparent), color-mix(in srgb, var(--settings-preview-overlay) 12%, transparent)), url("${raw}")`,
+                "--settings-preview-cover-background": `linear-gradient(180deg, color-mix(in srgb, var(--settings-preview-overlay) 34%, transparent), color-mix(in srgb, var(--settings-preview-panel) 82%, transparent)), url("${raw}")`,
             };
         },
         settingsPreviewPageBackgroundStyle() {
@@ -842,7 +998,15 @@ createApp({
         settingsPreviewSectionCards() {
             const stats = this.profileStats || {};
             const values = {
-                stats: {
+                score: {
+                    metric: `${Number(stats.averageScore || 0).toFixed(0)}%`,
+                    caption: "avg",
+                },
+                outcomes: {
+                    metric: String(Number(stats.testsDone || 0)),
+                    caption: "attempts",
+                },
+                totals: {
                     metric: `${Number(stats.successRate || 0).toFixed(0)}%`,
                     caption: "pass rate",
                 },
@@ -855,8 +1019,8 @@ createApp({
                     caption: "days",
                 },
                 recent: {
-                    metric: String(Math.min(this.profileRecentResults.length || 0, 9)),
-                    caption: "recent",
+                    metric: String(this.publicProfileRecentAttemptsLimit(this.settings.form.public_profile_recent_attempts_limit)),
+                    caption: "shown",
                 },
                 achievements: {
                     metric: stats.showPublicAwards ? "On" : "Off",
@@ -867,6 +1031,7 @@ createApp({
                 ...item,
                 index,
                 visible: this.settings.form[item.flag] !== false,
+                layout: this.publicProfileSectionLayout(item.key, this.settings.form.public_profile_section_layout),
                 metric: values[item.key]?.metric || String(index + 1),
                 caption: values[item.key]?.caption || "section",
             }));
@@ -875,6 +1040,15 @@ createApp({
             return this.normalizedPublicProfileSectionKeys(this.settings.form.public_profile_section_order)
                 .map((key) => PUBLIC_PROFILE_SECTION_DEFS.find((item) => item.key === key))
                 .filter(Boolean);
+        },
+        settingsSelectedProfileSection() {
+            const selected = String(this.settings.selected_profile_section_key || "").trim();
+            const items = this.settingsPublicProfileSectionItems;
+            return items.find((item) => item.key === selected) || items[0] || null;
+        },
+        settingsSelectedProfileSectionLayout() {
+            const key = this.settingsSelectedProfileSection?.key || "score";
+            return this.publicProfileSectionLayout(key, this.settings.form.public_profile_section_layout);
         },
         profileTopicStats() {
             const byTopic = new Map();
@@ -974,9 +1148,10 @@ createApp({
             const delta = avgScore - previousAvg;
             return {
                 attempts: current.length,
-                passed: current.filter((item) => item.passed && !item.disqualified).length,
-                failed: current.filter((item) => !item.passed && !item.disqualified).length,
+                passed: current.filter((item) => item.passed && !item.disqualified && !item.abandoned).length,
+                failed: current.filter((item) => !item.passed && !item.disqualified && !item.abandoned).length,
                 disqualified: current.filter((item) => item.disqualified).length,
+                abandoned: current.filter((item) => item.abandoned).length,
                 avgScore,
                 previousAvg,
                 delta,
@@ -1005,6 +1180,7 @@ createApp({
                     passed: 0,
                     failed: 0,
                     disqualified: 0,
+                    abandoned: 0,
                     isToday: offset === 0,
                 });
             }
@@ -1016,7 +1192,8 @@ createApp({
                 if (!bucket) continue;
                 bucket.attempts += 1;
                 bucket.scoreTotal += Number(item.success_percent) || 0;
-                if (item.disqualified) bucket.disqualified += 1;
+                if (item.abandoned) bucket.abandoned += 1;
+                else if (item.disqualified) bucket.disqualified += 1;
                 else if (item.passed) bucket.passed += 1;
                 else bucket.failed += 1;
             }
@@ -1199,9 +1376,11 @@ createApp({
                 { key: "pass", label: "Passed", count: 0 },
                 { key: "fail", label: "Failed", count: 0 },
                 { key: "dq", label: "Disqualified", count: 0 },
+                { key: "abandoned", label: "Abandoned", count: 0 },
             ];
             for (const item of results) {
-                if (item.disqualified) counts[2].count += 1;
+                if (item.abandoned) counts[3].count += 1;
+                else if (item.disqualified) counts[2].count += 1;
                 else if (item.passed) counts[0].count += 1;
                 else counts[1].count += 1;
             }
@@ -1305,6 +1484,32 @@ createApp({
         selectedAssignmentGroups() {
             return this.groupsByIds(this.admin.assignmentForm.group_ids || []);
         },
+        filteredCourseLaunchUsers() {
+            const query = String(this.admin.courseLaunchUserSearch || "").trim().toLowerCase();
+            const users = (this.admin.users || []).filter((user) => user.is_active !== false);
+            if (!query) return users.slice(0, 12);
+            return users.filter((user) => {
+                const username = String(user.username || "").toLowerCase();
+                const email = String(user.email || "").toLowerCase();
+                return username.includes(query) || email.includes(query);
+            });
+        },
+        selectedCourseLaunchUsers() {
+            return this.usersByIds(this.admin.courseLaunchForm.user_ids || []);
+        },
+        filteredCourseLaunchGroups() {
+            const query = String(this.admin.courseLaunchGroupSearch || "").trim().toLowerCase();
+            const groups = this.admin.groups || [];
+            if (!query) return groups.slice(0, 12);
+            return groups.filter((group) => {
+                const name = String(group.name || "").toLowerCase();
+                const description = String(group.description || "").toLowerCase();
+                return name.includes(query) || description.includes(query);
+            });
+        },
+        selectedCourseLaunchGroups() {
+            return this.groupsByIds(this.admin.courseLaunchForm.group_ids || []);
+        },
         filteredGroupUsers() {
             const query = String(this.admin.groupUserSearch || "").trim().toLowerCase();
             const users = (this.admin.users || []).filter((user) => user.is_active !== false);
@@ -1356,6 +1561,10 @@ createApp({
             if (!blocks.length) return null;
             const selectedId = Number(this.admin.coursePreviewBlockId) || 0;
             return blocks.find((block) => Number(block.id) === selectedId) || blocks[0];
+        },
+        coursePreviewWorkbenchStyle() {
+            const width = Math.min(Math.max(Number(this.admin.coursePreviewWidth) || 390, 300), 860);
+            return { "--course-preview-width": `${width}px` };
         },
         activeAdminCourseFirstSectionId() {
             return Number(this.activeAdminCourseSections[0]?.id) || 0;
@@ -1459,16 +1668,128 @@ createApp({
         publicProfileColorDefault(field) {
             return PUBLIC_PROFILE_COLOR_DEFAULTS[field] || "#000000";
         },
+        publicProfileRecentAttemptsLimit(value) {
+            const parsed = Number.parseInt(value, 10);
+            if (!Number.isFinite(parsed)) return PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT;
+            return Math.min(Math.max(parsed, 1), PUBLIC_PROFILE_RECENT_ATTEMPTS_MAX);
+        },
         normalizedPublicProfileSectionKeys(value) {
             const allowed = new Set(PUBLIC_PROFILE_SECTION_DEFS.map((item) => item.key));
-            const keys = String(value || PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)
-                .split(",")
-                .map((item) => item.trim())
-                .filter((item, index, list) => allowed.has(item) && list.indexOf(item) === index);
+            const keys = [];
+            for (const rawKey of String(value || PUBLIC_PROFILE_DEFAULT_SECTION_ORDER).split(",")) {
+                const clean = rawKey.trim();
+                const expanded = clean === "stats" ? PUBLIC_PROFILE_SCORE_SECTION_KEYS : [clean];
+                for (const item of expanded) {
+                    if (allowed.has(item) && !keys.includes(item)) keys.push(item);
+                }
+            }
             for (const item of PUBLIC_PROFILE_SECTION_DEFS) {
                 if (!keys.includes(item.key)) keys.push(item.key);
             }
             return keys;
+        },
+        defaultPublicProfileSectionLayout(key) {
+            const base = PUBLIC_PROFILE_SECTION_LAYOUT_DEFAULTS[key] || { width: "full", density: "normal", align: "stretch" };
+            return { ...base };
+        },
+        normalizedPublicProfileSectionLayout(value) {
+            let raw = value;
+            if (typeof raw === "string") {
+                try {
+                    raw = raw ? JSON.parse(raw) : {};
+                } catch (_err) {
+                    raw = {};
+                }
+            }
+            const widthValues = new Set(PUBLIC_PROFILE_SECTION_WIDTH_OPTIONS.map((item) => item.value));
+            const densityValues = new Set(PUBLIC_PROFILE_SECTION_DENSITY_OPTIONS.map((item) => item.value));
+            const alignValues = new Set(PUBLIC_PROFILE_SECTION_ALIGN_OPTIONS.map((item) => item.value));
+            const output = {};
+            for (const item of PUBLIC_PROFILE_SECTION_DEFS) {
+                const defaults = this.defaultPublicProfileSectionLayout(item.key);
+                let source = raw && typeof raw === "object" && raw[item.key] && typeof raw[item.key] === "object" ? raw[item.key] : {};
+                if (
+                    (!source || !Object.keys(source).length)
+                    && PUBLIC_PROFILE_SCORE_SECTION_KEYS.includes(item.key)
+                    && raw
+                    && typeof raw === "object"
+                    && raw.stats
+                    && typeof raw.stats === "object"
+                ) {
+                    source = raw.stats;
+                }
+                const width = String(source.width || defaults.width).trim();
+                const density = String(source.density || defaults.density).trim();
+                const align = String(source.align || defaults.align).trim();
+                output[item.key] = {
+                    width: widthValues.has(width) ? width : defaults.width,
+                    density: densityValues.has(density) ? density : defaults.density,
+                    align: alignValues.has(align) ? align : defaults.align,
+                };
+            }
+            return output;
+        },
+        serializePublicProfileSectionLayout(value) {
+            return JSON.stringify(this.normalizedPublicProfileSectionLayout(value));
+        },
+        publicProfileSectionLayout(key, source) {
+            const layout = this.normalizedPublicProfileSectionLayout(source);
+            return layout[key] || this.defaultPublicProfileSectionLayout(key);
+        },
+        publicProfileSectionWidthOption(value) {
+            return PUBLIC_PROFILE_SECTION_WIDTH_OPTIONS.find((item) => item.value === value) || PUBLIC_PROFILE_SECTION_WIDTH_OPTIONS[0];
+        },
+        publicProfileSectionDensityOption(value) {
+            return PUBLIC_PROFILE_SECTION_DENSITY_OPTIONS.find((item) => item.value === value) || PUBLIC_PROFILE_SECTION_DENSITY_OPTIONS[1];
+        },
+        publicProfileSectionLayoutLabel(key) {
+            const layout = this.publicProfileSectionLayout(key, this.settings.form.public_profile_section_layout);
+            const width = this.publicProfileSectionWidthOption(layout.width).label;
+            const density = this.publicProfileSectionDensityOption(layout.density).label;
+            return `${width} / ${density}`;
+        },
+        publicProfileSectionFrameStyle(key, source = this.publicProfileStats.sectionLayout) {
+            const layout = this.publicProfileSectionLayout(key, source);
+            const width = this.publicProfileSectionWidthOption(layout.width);
+            const density = this.publicProfileSectionDensityOption(layout.density);
+            return {
+                "--public-section-span": width.span,
+                "--public-section-min-height": `${density.min}px`,
+                "--public-section-panel-padding": `${density.padding}px`,
+            };
+        },
+        publicProfileSectionFrameClass(key, source = this.publicProfileStats.sectionLayout) {
+            const layout = this.publicProfileSectionLayout(key, source);
+            return [`width-${layout.width}`, `density-${layout.density}`, `align-${layout.align}`];
+        },
+        settingsPreviewSectionStyle(key) {
+            const layout = this.publicProfileSectionLayout(key, this.settings.form.public_profile_section_layout);
+            const width = this.publicProfileSectionWidthOption(layout.width);
+            const density = this.publicProfileSectionDensityOption(layout.density);
+            return {
+                "--settings-section-span": width.span,
+                "--settings-section-min-height": `${Math.round(density.min * 0.42)}px`,
+            };
+        },
+        selectSettingsProfileSection(key) {
+            if (PUBLIC_PROFILE_SECTION_DEFS.some((item) => item.key === key)) {
+                this.settings.selected_profile_section_key = key;
+            }
+        },
+        toggleSettingsProfileSectionVisibility(item, event) {
+            if (event) event.stopPropagation();
+            if (!item?.flag) return;
+            this.settings.form[item.flag] = this.settings.form[item.flag] === false;
+            this.selectSettingsProfileSection(item.key);
+            this.scheduleSettingsSortableRefresh();
+        },
+        updatePublicProfileSectionLayout(key, field, value) {
+            if (!PUBLIC_PROFILE_SECTION_DEFS.some((item) => item.key === key)) return;
+            const layout = this.normalizedPublicProfileSectionLayout(this.settings.form.public_profile_section_layout);
+            const current = layout[key] || this.defaultPublicProfileSectionLayout(key);
+            layout[key] = { ...current, [field]: value };
+            this.settings.form.public_profile_section_layout = this.normalizedPublicProfileSectionLayout(layout);
+            this.selectSettingsProfileSection(key);
         },
         resetPublicProfileColors() {
             Object.assign(this.settings.form, PUBLIC_PROFILE_COLOR_DEFAULTS);
@@ -1476,6 +1797,7 @@ createApp({
         },
         resetPublicProfileCosmetics() {
             Object.assign(this.settings.form, PUBLIC_PROFILE_COSMETIC_DEFAULTS);
+            this.settings.form.public_profile_section_layout = this.normalizedPublicProfileSectionLayout(PUBLIC_PROFILE_SECTION_LAYOUT_DEFAULTS);
             this.success = "Profile cosmetics reset to defaults.";
         },
         movePublicProfileSection(key, direction) {
@@ -1488,6 +1810,7 @@ createApp({
             this.settings.form.public_profile_section_order = keys.join(",");
         },
         accountSettingsForm(settings = {}, previous = {}) {
+            const sectionVisible = (field) => (settings[field] ?? settings.public_profile_show_stats) !== false;
             const numberValue = (field) => {
                 const raw = settings[field] ?? PUBLIC_PROFILE_COSMETIC_DEFAULTS[field];
                 const value = Number(raw);
@@ -1509,21 +1832,29 @@ createApp({
                     settings[field] || PUBLIC_PROFILE_COLOR_DEFAULTS[field],
                 ])),
                 public_profile_panel_opacity: numberValue("public_profile_panel_opacity"),
+                public_profile_block_opacity: numberValue("public_profile_block_opacity"),
                 public_profile_background_dim: numberValue("public_profile_background_dim"),
                 public_profile_background_blur: numberValue("public_profile_background_blur"),
                 public_profile_banner_height: numberValue("public_profile_banner_height"),
+                public_profile_banner_opacity: numberValue("public_profile_banner_opacity"),
+                public_profile_banner_depth: numberValue("public_profile_banner_depth"),
                 public_profile_card_radius: numberValue("public_profile_card_radius"),
                 public_profile_content_width: numberValue("public_profile_content_width"),
                 public_profile_section_gap: numberValue("public_profile_section_gap"),
                 public_profile_avatar_shape: settings.public_profile_avatar_shape || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_avatar_shape,
                 public_profile_animation_style: settings.public_profile_animation_style || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_animation_style,
                 public_profile_section_order: this.normalizedPublicProfileSectionKeys(settings.public_profile_section_order).join(","),
+                public_profile_section_layout: this.normalizedPublicProfileSectionLayout(settings.public_profile_section_layout || previous.public_profile_section_layout),
                 public_profile_show_avatar: settings.public_profile_show_avatar !== false,
                 public_profile_show_banner: settings.public_profile_show_banner !== false,
                 public_profile_show_bio: settings.public_profile_show_bio !== false,
                 public_profile_show_stats: settings.public_profile_show_stats !== false,
+                public_profile_show_score: sectionVisible("public_profile_show_score"),
+                public_profile_show_outcomes: sectionVisible("public_profile_show_outcomes"),
+                public_profile_show_totals: sectionVisible("public_profile_show_totals"),
                 public_profile_show_topics: settings.public_profile_show_topics !== false,
                 public_profile_show_recent: settings.public_profile_show_recent !== false,
+                public_profile_recent_attempts_limit: this.publicProfileRecentAttemptsLimit(settings.public_profile_recent_attempts_limit),
                 public_profile_show_weekly: settings.public_profile_show_weekly !== false,
                 public_profile_show_email: Boolean(settings.public_profile_show_email),
                 public_profile_show_role: settings.public_profile_show_role !== false,
@@ -1544,21 +1875,29 @@ createApp({
                 public_profile_page_background_url: String(this.settings.form.public_profile_page_background_url || "").trim(),
                 ...colorPayload,
                 public_profile_panel_opacity: Number(this.settings.form.public_profile_panel_opacity) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_panel_opacity,
+                public_profile_block_opacity: Number(this.settings.form.public_profile_block_opacity) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_block_opacity,
                 public_profile_background_dim: Number(this.settings.form.public_profile_background_dim) || 0,
                 public_profile_background_blur: Number(this.settings.form.public_profile_background_blur) || 0,
                 public_profile_banner_height: Number(this.settings.form.public_profile_banner_height) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_banner_height,
+                public_profile_banner_opacity: Number(this.settings.form.public_profile_banner_opacity) || 0,
+                public_profile_banner_depth: Number(this.settings.form.public_profile_banner_depth) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_banner_depth,
                 public_profile_card_radius: Number(this.settings.form.public_profile_card_radius) || 0,
                 public_profile_content_width: Number(this.settings.form.public_profile_content_width) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_content_width,
                 public_profile_section_gap: Number(this.settings.form.public_profile_section_gap) || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_section_gap,
                 public_profile_avatar_shape: String(this.settings.form.public_profile_avatar_shape || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_avatar_shape),
                 public_profile_animation_style: String(this.settings.form.public_profile_animation_style || PUBLIC_PROFILE_COSMETIC_DEFAULTS.public_profile_animation_style),
                 public_profile_section_order: this.normalizedPublicProfileSectionKeys(this.settings.form.public_profile_section_order).join(","),
+                public_profile_section_layout: this.serializePublicProfileSectionLayout(this.settings.form.public_profile_section_layout),
                 public_profile_show_avatar: Boolean(this.settings.form.public_profile_show_avatar),
                 public_profile_show_banner: Boolean(this.settings.form.public_profile_show_banner),
                 public_profile_show_bio: Boolean(this.settings.form.public_profile_show_bio),
-                public_profile_show_stats: Boolean(this.settings.form.public_profile_show_stats),
+                public_profile_show_stats: Boolean(this.settings.form.public_profile_show_score || this.settings.form.public_profile_show_outcomes || this.settings.form.public_profile_show_totals),
+                public_profile_show_score: Boolean(this.settings.form.public_profile_show_score),
+                public_profile_show_outcomes: Boolean(this.settings.form.public_profile_show_outcomes),
+                public_profile_show_totals: Boolean(this.settings.form.public_profile_show_totals),
                 public_profile_show_topics: Boolean(this.settings.form.public_profile_show_topics),
                 public_profile_show_recent: Boolean(this.settings.form.public_profile_show_recent),
+                public_profile_recent_attempts_limit: this.publicProfileRecentAttemptsLimit(this.settings.form.public_profile_recent_attempts_limit),
                 public_profile_show_weekly: Boolean(this.settings.form.public_profile_show_weekly),
                 public_profile_show_email: Boolean(this.settings.form.public_profile_show_email),
                 public_profile_show_role: Boolean(this.settings.form.public_profile_show_role),
@@ -1577,12 +1916,17 @@ createApp({
                 ...Object.fromEntries(Object.keys(PUBLIC_PROFILE_COLOR_DEFAULTS).map((field) => [field, this.settings.form[field]])),
                 ...Object.fromEntries(Object.keys(PUBLIC_PROFILE_COSMETIC_DEFAULTS).map((field) => [field, this.settings.form[field]])),
                 public_profile_section_order: this.settings.form.public_profile_section_order,
+                public_profile_section_layout: this.serializePublicProfileSectionLayout(this.settings.form.public_profile_section_layout),
                 public_profile_show_avatar: this.settings.form.public_profile_show_avatar,
                 public_profile_show_banner: this.settings.form.public_profile_show_banner,
                 public_profile_show_bio: this.settings.form.public_profile_show_bio,
-                public_profile_show_stats: this.settings.form.public_profile_show_stats,
+                public_profile_show_stats: Boolean(this.settings.form.public_profile_show_score || this.settings.form.public_profile_show_outcomes || this.settings.form.public_profile_show_totals),
+                public_profile_show_score: this.settings.form.public_profile_show_score,
+                public_profile_show_outcomes: this.settings.form.public_profile_show_outcomes,
+                public_profile_show_totals: this.settings.form.public_profile_show_totals,
                 public_profile_show_topics: this.settings.form.public_profile_show_topics,
                 public_profile_show_recent: this.settings.form.public_profile_show_recent,
+                public_profile_recent_attempts_limit: this.publicProfileRecentAttemptsLimit(this.settings.form.public_profile_recent_attempts_limit),
                 public_profile_show_weekly: this.settings.form.public_profile_show_weekly,
                 public_profile_show_email: this.settings.form.public_profile_show_email,
                 public_profile_show_role: this.settings.form.public_profile_show_role,
@@ -2565,6 +2909,9 @@ createApp({
             try {
                 await Promise.all(chapters.map((chapter, index) => this.request("PATCH", `/webapi/admin/course-chapters/${chapter.id}`, {
                     title: String(chapter.title || "").trim(),
+                    description: String(chapter.description || ""),
+                    estimated_minutes: Number(chapter.estimated_minutes) || 0,
+                    learning_objectives: Array.isArray(chapter.learning_objectives) ? chapter.learning_objectives : [],
                     position: index + 1,
                 })));
             } catch (error) {
@@ -2610,6 +2957,8 @@ createApp({
                 await Promise.all(updates.map(({ section, chapterId, position }) => this.request("PATCH", `/webapi/admin/course-sections/${section.id}`, {
                     chapter_id: chapterId,
                     title: String(section.title || "").trim(),
+                    description: String(section.description || ""),
+                    estimated_minutes: Number(section.estimated_minutes) || 0,
                     position,
                 })));
             } catch (error) {
@@ -2653,15 +3002,23 @@ createApp({
             return {
                 section_id: Number(sectionId) || Number(block?.section_id) || this.activeAdminCourseFirstSectionId,
                 title: String(block?.title || "").trim(),
+                description: String(block?.description || ""),
                 block_type: blockType,
                 position,
                 required: Boolean(block?.required),
                 content: block?.content && typeof block.content === "object" ? { ...block.content } : {},
+                estimated_minutes: Number(block?.estimated_minutes) || 0,
+                alt_text: String(block?.alt_text || ""),
+                transcript: String(block?.transcript || ""),
+                source_label: String(block?.source_label || ""),
+                rubric: block?.rubric && typeof block.rubric === "object" ? { ...block.rubric } : {},
+                completion_rule: String(block?.completion_rule || "manual"),
                 asset_id: Number(block?.asset?.id) || null,
                 external_url: String(block?.external_url || "").trim() || null,
                 test_config_id: Number(block?.test_config?.id) || null,
                 gate_type: blockType === "assessment" ? String(block?.gate_type || "inline") : "none",
                 completion_threshold_percent: Number(block?.completion_threshold_percent) || 95,
+                strict_media: Boolean(block?.strict_media),
                 max_media_violations: Number(block?.max_media_violations) || 0,
                 xp_reward: Number(block?.xp_reward) || 0,
             };
@@ -2786,13 +3143,19 @@ createApp({
                 ...(course || {}),
                 chapters: Array.isArray(course?.chapters) ? course.chapters : [],
                 progress: course?.progress || null,
+                skills: Array.isArray(course?.skills) ? course.skills : [],
+                learning_objectives: Array.isArray(course?.learning_objectives) ? course.learning_objectives : [],
             };
             normalized.chapters = normalized.chapters.map((chapter) => ({
                 ...(chapter || {}),
+                learning_objectives: Array.isArray(chapter?.learning_objectives) ? chapter.learning_objectives : [],
                 sections: Array.isArray(chapter?.sections)
                     ? chapter.sections.map((section) => ({
                         ...(section || {}),
-                        blocks: Array.isArray(section?.blocks) ? section.blocks : [],
+                        blocks: Array.isArray(section?.blocks) ? section.blocks.map((block) => ({
+                            ...(block || {}),
+                            rubric: block?.rubric && typeof block.rubric === "object" ? block.rubric : {},
+                        })) : [],
                     }))
                     : [],
             }));
@@ -2879,6 +3242,42 @@ createApp({
             const number = Number(value);
             if (!Number.isFinite(number)) return "-";
             return `${number.toFixed(digits)}%`;
+        },
+        formatDurationMinutes(value) {
+            const minutes = Math.max(Number(value) || 0, 0);
+            if (!minutes) return "No estimate";
+            if (minutes < 60) return `${minutes} min`;
+            const hours = Math.floor(minutes / 60);
+            const remainder = minutes % 60;
+            return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
+        },
+        parseTextLines(value) {
+            const seen = new Set();
+            return String(value || "")
+                .split(/\r?\n|,/)
+                .map((item) => item.trim())
+                .filter((item) => {
+                    if (!item) return false;
+                    const key = item.toLowerCase();
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
+        },
+        linesFromList(value) {
+            return (Array.isArray(value) ? value : []).filter(Boolean).join("\n");
+        },
+        rubricFromText(value) {
+            const criteria = this.parseTextLines(value).map((label, index) => ({
+                id: index + 1,
+                label,
+                points: 1,
+            }));
+            return criteria.length ? { criteria } : {};
+        },
+        rubricToText(value) {
+            const criteria = Array.isArray(value?.criteria) ? value.criteria : [];
+            return criteria.map((item) => item.label || item.title || "").filter(Boolean).join("\n");
         },
         profileTooltipEvents(content) {
             const text = String(content || "").trim();
@@ -3037,7 +3436,7 @@ createApp({
                 `${day.label}${day.isToday ? " (today)" : ""}`,
                 `Attempts: ${day.attempts} (${share}% of this week)`,
                 `Average score: ${day.avgScore}%`,
-                `Passed / failed / disqualified: ${day.passed} / ${day.failed} / ${day.disqualified}`,
+                `Passed / failed / disqualified / abandoned: ${day.passed} / ${day.failed} / ${day.disqualified} / ${day.abandoned}`,
             ].join("\n");
         },
         userRankFor(user) {
@@ -3318,9 +3717,12 @@ createApp({
             if (!courseId) return;
             this.clearNotices();
             this.courseSession.course_id = courseId;
+            this.courseSession.mode = "home";
+            this.courseSession.active_block_id = 0;
             this.view = "course";
             window.history.pushState({}, "", `/courses/${courseId}`);
             await this.loadCourseDetail(courseId);
+            this.resetCourseViewportScroll();
             this.queueViewAnimation();
         },
         async loadCourseDetail(courseId = this.courseSession.course_id) {
@@ -3328,8 +3730,9 @@ createApp({
             this.courseSession.loading = true;
             try {
                 const course = await this.request("GET", `/webapi/courses/${courseId}`);
-                this.courseSession.course = course;
+                this.courseSession.course = this.normalizeCourse(course);
                 this.courseSession.course_id = Number(course.id) || Number(courseId);
+                this.syncCourseBlockResponses();
                 if (!this.courseSession.active_block_id) {
                     const first = this.firstAvailableCourseBlock(course);
                     this.courseSession.active_block_id = Number(first?.id) || 0;
@@ -3340,6 +3743,43 @@ createApp({
             } finally {
                 this.courseSession.loading = false;
             }
+        },
+        async enrollCourse() {
+            const courseId = Number(this.courseSession.course_id) || 0;
+            if (!courseId) return;
+            this.busy = true;
+            try {
+                const course = await this.request("POST", `/webapi/courses/${courseId}/enroll`);
+                this.courseSession.course = this.normalizeCourse(course);
+                this.syncCourseBlockResponses();
+                const first = this.firstAvailableCourseBlock(this.courseSession.course);
+                this.courseSession.active_block_id = Number(first?.id) || 0;
+                this.courseSession.mode = "player";
+                await this.loadDashboard();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        continueCourse() {
+            if (!this.courseSession.course?.progress || this.courseProgressPercent(this.courseSession.course) <= 0) {
+                this.enrollCourse();
+                return;
+            }
+            this.courseSession.mode = "player";
+            if (!this.courseSession.active_block_id) {
+                const first = this.firstAvailableCourseBlock(this.courseSession.course);
+                this.courseSession.active_block_id = Number(first?.id) || 0;
+            }
+            this.resetCourseViewportScroll();
+        },
+        resetCourseViewportScroll() {
+            this.$nextTick(() => {
+                window.scrollTo({ top: 0, left: 0 });
+                document.querySelector(".course-outline-scroll")?.scrollTo({ top: 0, left: 0 });
+                document.querySelector(".course-block-panel")?.scrollTo({ top: 0, left: 0 });
+            });
         },
         firstAvailableCourseBlock(course = this.courseSession.course) {
             for (const chapter of course?.chapters || []) {
@@ -3362,6 +3802,38 @@ createApp({
             }
             return this.firstAvailableCourseBlock();
         },
+        courseLinearBlocks(course = this.courseSession.course) {
+            const blocks = [];
+            for (const chapter of course?.chapters || []) {
+                for (const section of chapter.sections || []) {
+                    for (const block of section.blocks || []) {
+                        blocks.push({ ...block, chapter_title: chapter.title, section_title: section.title });
+                    }
+                }
+            }
+            return blocks;
+        },
+        courseNavigationBlock(offset) {
+            const activeId = Number(this.courseSession.active_block_id) || Number(this.activeCourseBlock()?.id) || 0;
+            const blocks = this.courseLinearBlocks();
+            const index = blocks.findIndex((block) => Number(block.id) === activeId);
+            if (index < 0) return null;
+            return blocks[index + offset] || null;
+        },
+        previousCourseBlock() {
+            return this.courseNavigationBlock(-1);
+        },
+        nextCourseBlock() {
+            return this.courseNavigationBlock(1);
+        },
+        selectPreviousCourseBlock() {
+            const block = this.previousCourseBlock();
+            if (block) this.selectCourseBlock(block);
+        },
+        selectNextCourseBlock() {
+            const block = this.nextCourseBlock();
+            if (block) this.selectCourseBlock(block);
+        },
         selectCourseBlock(block) {
             if (!block || block.locked) return;
             this.courseSession.active_block_id = Number(block.id) || 0;
@@ -3374,10 +3846,136 @@ createApp({
             if (type === "file") return "bi-file-earmark-text";
             if (type === "link") return "bi-link-45deg";
             if (type === "assessment") return "bi-ui-checks";
+            if (type === "project") return "bi-clipboard-check";
+            if (type === "discussion") return "bi-chat-square-text";
+            if (type === "external_tool") return "bi-box-arrow-up-right";
             return "bi-text-paragraph";
         },
         renderedBlockHtml(block) {
             return block?.content?.html || "";
+        },
+        supplementalBlockHtml(block) {
+            const type = String(block?.block_type || "");
+            if (["rich_text", "project", "discussion"].includes(type)) return "";
+            return this.renderedBlockHtml(block);
+        },
+        courseBlockSourceUrl(block) {
+            return String(block?.asset?.url || block?.external_url || "").trim();
+        },
+        courseVideoInfo(blockOrUrl) {
+            const isUrl = typeof blockOrUrl === "string";
+            const source = isUrl ? String(blockOrUrl || "").trim() : this.courseBlockSourceUrl(blockOrUrl);
+            const hasUploadedAsset = !isUrl && Boolean(blockOrUrl?.asset?.url);
+            const empty = {
+                mode: "missing",
+                provider: "",
+                directUrl: "",
+                embedUrl: "",
+                externalUrl: "",
+                thumbnailUrl: "",
+                actionLabel: "Open video",
+            };
+            if (!source) return empty;
+            if (hasUploadedAsset || /\.(mp4|webm|ogg)([#?].*)?$/i.test(source)) {
+                return { ...empty, mode: "direct", provider: "Video file", directUrl: source };
+            }
+            try {
+                const url = new URL(source, window.location.origin);
+                const host = url.hostname.replace(/^www\./, "").toLowerCase();
+                let videoId = "";
+                if (host === "youtu.be") {
+                    videoId = url.pathname.split("/").filter(Boolean)[0] || "";
+                } else if (host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")) {
+                    if (url.pathname.startsWith("/embed/")) videoId = url.pathname.split("/").filter(Boolean)[1] || "";
+                    else if (url.pathname.startsWith("/shorts/")) videoId = url.pathname.split("/").filter(Boolean)[1] || "";
+                    else videoId = url.searchParams.get("v") || "";
+                }
+                if (videoId) {
+                    const safeId = encodeURIComponent(videoId);
+                    return {
+                        ...empty,
+                        mode: "external",
+                        provider: "YouTube",
+                        externalUrl: `https://www.youtube.com/watch?v=${safeId}`,
+                        thumbnailUrl: `https://img.youtube.com/vi/${safeId}/hqdefault.jpg`,
+                        actionLabel: "Watch on YouTube",
+                    };
+                }
+                if (host.endsWith("vimeo.com")) {
+                    const vimeoId = url.pathname.split("/").filter(Boolean).find((part) => /^\d+$/.test(part));
+                    if (vimeoId) {
+                        return {
+                            ...empty,
+                            mode: "embed",
+                            provider: "Vimeo",
+                            embedUrl: `https://player.vimeo.com/video/${encodeURIComponent(vimeoId)}`,
+                            externalUrl: source,
+                        };
+                    }
+                }
+            } catch (_error) {
+                return { ...empty, mode: "external", provider: "External video", externalUrl: source };
+            }
+            return { ...empty, mode: "external", provider: "External video", externalUrl: source };
+        },
+        courseVideoEmbedUrl(blockOrUrl) {
+            return this.courseVideoInfo(blockOrUrl).embedUrl || "";
+        },
+        courseDirectVideoUrl(block) {
+            return this.courseVideoInfo(block).directUrl || "";
+        },
+        courseExternalVideoUrl(blockOrUrl) {
+            return this.courseVideoInfo(blockOrUrl).externalUrl || "";
+        },
+        courseVideoThumbnailUrl(blockOrUrl) {
+            return this.courseVideoInfo(blockOrUrl).thumbnailUrl || "";
+        },
+        courseVideoProviderLabel(blockOrUrl) {
+            return this.courseVideoInfo(blockOrUrl).provider || "External video";
+        },
+        courseVideoActionLabel(blockOrUrl) {
+            return this.courseVideoInfo(blockOrUrl).actionLabel || "Open video";
+        },
+        courseBlockStrictTrackingEnabled(block) {
+            return Boolean(block?.strict_media);
+        },
+        shouldReportCourseActivityViolation(block) {
+            return Boolean(block?.id && this.courseBlockStrictTrackingEnabled(block) && block?.progress?.status !== "completed");
+        },
+        canShowManualCourseComplete(block) {
+            const type = block?.block_type;
+            if (["assessment", "project", "discussion"].includes(type)) return false;
+            if (type === "video") return false;
+            return true;
+        },
+        syncCourseBlockResponses() {
+            const responses = { ...(this.courseSession.block_responses || {}) };
+            for (const block of this.courseLinearBlocks(this.courseSession.course)) {
+                const saved = block?.progress?.response_text;
+                if (saved && responses[block.id] === undefined) responses[block.id] = saved;
+            }
+            this.courseSession.block_responses = responses;
+        },
+        courseBlockResponse(block) {
+            const blockId = Number(block?.id) || 0;
+            if (!blockId) return "";
+            return String(this.courseSession.block_responses?.[blockId] ?? block?.progress?.response_text ?? "");
+        },
+        setCourseBlockResponse(block, value) {
+            const blockId = Number(block?.id) || 0;
+            if (!blockId) return;
+            this.courseSession.block_responses = {
+                ...(this.courseSession.block_responses || {}),
+                [blockId]: String(value || ""),
+            };
+        },
+        async submitCourseBlockResponse(block) {
+            const responseText = this.courseBlockResponse(block).trim();
+            if (!responseText) {
+                this.error = block?.block_type === "discussion" ? "Write a response before posting." : "Add a submission before marking the project complete.";
+                return;
+            }
+            await this.completeCourseBlock(block, 100, { response_text: responseText });
         },
         async completeCourseBlock(block, progressPercent = 100, extra = {}) {
             if (!block || block.locked) return;
@@ -3387,10 +3985,12 @@ createApp({
                     progress_percent: progressPercent,
                     media_position_seconds: Number(extra.media_position_seconds) || 0,
                     media_duration_seconds: Number(extra.media_duration_seconds) || 0,
+                    response_text: extra.response_text ?? null,
                     completed: true,
                     violation_reason: extra.violation_reason || null,
                 });
-                this.courseSession.course = course;
+                this.courseSession.course = this.normalizeCourse(course);
+                this.syncCourseBlockResponses();
                 await this.loadDashboard();
                 this.animateCourseBlockChange();
             } catch (error) {
@@ -3399,16 +3999,26 @@ createApp({
                 this.busy = false;
             }
         },
-        async reportCourseMediaViolation(block, reason) {
-            if (!block) return;
+        async markCourseVideoWatched(block) {
+            if (!block?.id) return;
+            const info = this.courseVideoInfo(block);
+            const threshold = Math.max(Math.min(Number(block.completion_threshold_percent) || 95, 100), 1);
+            await this.completeCourseBlock(block, 100, {
+                media_position_seconds: info.mode === "external" ? threshold : 0,
+                media_duration_seconds: info.mode === "external" ? 100 : 0,
+            });
+        },
+        async reportCourseActivityViolation(block, reason) {
+            if (!this.shouldReportCourseActivityViolation(block)) return;
             try {
-                this.courseSession.course = await this.request("POST", `/webapi/courses/${this.courseSession.course_id}/blocks/${block.id}/progress`, {
+                const course = await this.request("POST", `/webapi/courses/${this.courseSession.course_id}/blocks/${block.id}/progress`, {
                     progress_percent: Number(block.progress?.progress_percent || 0),
                     media_position_seconds: Number(block.progress?.media_position_seconds || 0),
                     media_duration_seconds: Number(block.progress?.media_duration_seconds || 0),
                     completed: false,
                     violation_reason: reason,
                 });
+                this.courseSession.course = this.normalizeCourse(course);
             } catch (error) {
                 this.error = error.message;
             }
@@ -3563,12 +4173,18 @@ createApp({
         handleTestVisibilityChange() {
             if (document.hidden) {
                 this.reportTestViolation("tab_hidden");
-                if (this.view === "course") this.reportCourseMediaViolation(this.activeCourseBlock(), "tab_hidden");
+                if (this.view === "course") {
+                    const block = this.activeCourseBlock();
+                    if (this.shouldReportCourseActivityViolation(block)) this.reportCourseActivityViolation(block, "tab_hidden");
+                }
             }
         },
         handleTestWindowBlur() {
             this.reportTestViolation("window_blur");
-            if (this.view === "course") this.reportCourseMediaViolation(this.activeCourseBlock(), "window_blur");
+            if (this.view === "course") {
+                const block = this.activeCourseBlock();
+                if (this.shouldReportCourseActivityViolation(block)) this.reportCourseActivityViolation(block, "window_blur");
+            }
         },
         handleTestPageHide() {
             if (!this.testSession.active || this.testSession.result || !this.testSession.attempt_id) return;
@@ -3722,6 +4338,34 @@ createApp({
                 this.busy = false;
             }
         },
+        async abandonWebTest() {
+            if (!this.testSession.active || this.testSession.submitting || this.testSession.result || !this.testSession.attempt_id) return;
+            if (!window.confirm("Abandon this test attempt? It will count as abandoned and cannot be resumed.")) return;
+            this.clearNotices();
+            this.recordQuestionTime();
+            this.testSession.submitting = true;
+            this.busy = true;
+            try {
+                const result = await this.request("POST", `/webapi/tests/abandon/${this.testSession.attempt_id}`, {
+                    reason: "learner_abandoned",
+                    time_spent_seconds: this.testSession.time_spent_seconds,
+                });
+                this.clearTestTimer();
+                this.testSession.result = result;
+                this.testSession.active = false;
+                if (this.testSession.test?.course_id) {
+                    await this.loadCourseDetail(this.testSession.test.course_id);
+                }
+                await this.loadDashboard();
+                this.queueViewAnimation();
+                this.success = "Test attempt abandoned.";
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.testSession.submitting = false;
+                this.busy = false;
+            }
+        },
         selectAdminTest(testConfigId) {
             this.admin.selectedTestConfigId = Number(testConfigId) || 0;
             this.clearSelectedQuestions();
@@ -3740,6 +4384,8 @@ createApp({
             if (tab === "courses" && !this.admin.courseModalOpen) {
                 if (this.activeAdminCourse) this.prepareCourseForm(this.activeAdminCourse);
                 else this.clearCourseEditor();
+                this.prepareCourseLaunchForm(this.activeAdminCourse || null);
+                await this.setCourseBuilderTab(this.admin.courseBuilderTab);
             }
         },
         async selectAdminUser(userId) {
@@ -3831,36 +4477,43 @@ createApp({
             return Math.max(Number(item?.max_score || item?.total_questions) || 0, 1);
         },
         scoreLabel(item) {
+            if (item?.abandoned) return "Abandoned";
             if (item?.disqualified) return "Disqualified";
             return `${Number(item?.score) || 0}/${this.scoreTotal(item)}`;
         },
         resultStatusText(item) {
+            if (item?.abandoned) return "Abandoned";
             if (item?.disqualified) return "Disqualified";
             return item?.passed ? "Passed" : "Failed";
         },
         resultChipClass(item) {
+            if (item?.abandoned) return "abandoned";
             if (item?.disqualified) return "dq";
             return item?.passed ? "pass" : "fail";
         },
         adminAttemptStatusText(item) {
             const status = String(item?.status || "");
             if (status === "in_progress") return "In progress";
+            if (status === "abandoned" || item?.abandoned) return "Abandoned";
             if (item?.disqualified) return "Disqualified";
             return item?.passed ? "Passed" : "Failed";
         },
         adminAttemptChipClass(item) {
             const status = String(item?.status || "");
             if (status === "in_progress") return "neutral";
+            if (status === "abandoned" || item?.abandoned) return "abandoned";
             if (item?.disqualified) return "dq";
             return item?.passed ? "pass" : "fail";
         },
         adminAttemptScoreLabel(item) {
             if (!item) return "-";
+            if (item.abandoned) return "Abandoned";
             if (item.disqualified) return "Disqualified";
             return `${Number(item.score) || 0}/${this.scoreTotal(item)}`;
         },
         adminAttemptPercent(item) {
             if (!item) return "0.00";
+            if (item.abandoned) return "0.00";
             if (Number.isFinite(Number(item.success_percent))) {
                 return Number(item.success_percent).toFixed(2);
             }
@@ -4169,6 +4822,10 @@ createApp({
                 await this.deleteAdminSection();
                 return;
             }
+            if (action === "delete-course-section") {
+                await this.deleteCourseSection();
+                return;
+            }
             if (action === "delete-selected-questions") {
                 await this.deleteSelectedQuestions();
             }
@@ -4214,6 +4871,22 @@ createApp({
                 "Delete Section",
                 `Delete "${section.title}"? Questions will move into the next section.`,
                 "delete-section",
+            );
+        },
+        requestDeleteCourseSection(section) {
+            const sectionId = Number(section?.id) || 0;
+            if (!sectionId) return;
+            this.admin.courseSectionEditForm = {
+                id: sectionId,
+                title: String(section.title || ""),
+                description: String(section.description || ""),
+                estimated_minutes: Number(section.estimated_minutes) || 0,
+                position: Number(section.position) || "",
+            };
+            this.openConfirmModal(
+                "Delete Course Section",
+                `Delete "${this.admin.courseSectionEditForm.title || "this section"}" and all content items inside it? This action cannot be undone.`,
+                "delete-course-section",
             );
         },
         requestDeleteSelectedQuestions() {
@@ -4698,16 +5371,211 @@ createApp({
                 this.busy = false;
             }
         },
+        async setCourseBuilderTab(tab) {
+            const allowed = new Set(["overview", "content", "preview", "access", "learners", "insights"]);
+            this.admin.courseBuilderTab = allowed.has(tab) ? tab : "overview";
+            this.scheduleAdminSortableRefresh();
+            if (this.admin.courseBuilderTab === "access") {
+                await this.refreshCourseReadiness();
+            } else if (this.admin.courseBuilderTab === "learners") {
+                await this.refreshCourseLearners();
+            } else if (this.admin.courseBuilderTab === "insights") {
+                await Promise.all([this.refreshCourseAnalytics(), this.refreshCourseActivity()]);
+            }
+        },
+        prepareCourseLaunchForm(course = this.activeAdminCourse) {
+            const assignment = (this.admin.learning_assignments || []).find((item) => {
+                return item.target_type === "course" && Number(item.course_id) === Number(course?.id);
+            });
+            this.admin.courseLaunchForm = {
+                access_mode: String(course?.visibility || "private"),
+                title: assignment?.title || (course?.title ? `Course: ${course.title}` : ""),
+                deadline_at: assignment?.deadline_at ? String(assignment.deadline_at).slice(0, 16) : "",
+                user_ids: this.normalizedIdList(assignment?.user_ids || []),
+                group_ids: this.normalizedIdList(assignment?.group_ids || []),
+            };
+            this.admin.courseLaunchUserSearch = "";
+            this.admin.courseLaunchGroupSearch = "";
+        },
+        async refreshCourseReadiness() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) {
+                this.admin.courseReadiness = null;
+                return;
+            }
+            try {
+                this.admin.courseReadiness = await this.request("GET", `/webapi/admin/courses/${course.id}/readiness`);
+            } catch (error) {
+                this.error = error.message;
+            }
+        },
+        async refreshCourseLearners() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) {
+                this.admin.courseLearners = [];
+                return;
+            }
+            try {
+                this.admin.courseLearners = await this.request("GET", `/webapi/admin/courses/${course.id}/learners`);
+            } catch (error) {
+                this.error = error.message;
+            }
+        },
+        async refreshCourseAnalytics() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) {
+                this.admin.courseAnalytics = null;
+                return;
+            }
+            try {
+                this.admin.courseAnalytics = await this.request("GET", `/webapi/admin/courses/${course.id}/analytics`);
+            } catch (error) {
+                this.error = error.message;
+            }
+        },
+        async refreshCourseActivity() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) {
+                this.admin.courseActivity = [];
+                return;
+            }
+            try {
+                this.admin.courseActivity = await this.request("GET", `/webapi/admin/courses/${course.id}/activity`);
+            } catch (error) {
+                this.error = error.message;
+            }
+        },
+        async launchCourse(accessMode) {
+            const course = this.activeAdminCourse;
+            if (!course?.id) return;
+            const form = this.admin.courseLaunchForm;
+            const payload = {
+                access_mode: accessMode || form.access_mode || "private",
+                title: String(form.title || `Course: ${course.title}`).trim(),
+                deadline_at: form.deadline_at ? new Date(form.deadline_at).toISOString() : null,
+                user_ids: this.normalizedIdList(form.user_ids),
+                group_ids: this.normalizedIdList(form.group_ids),
+            };
+            if (payload.access_mode === "assignment_only" && !payload.user_ids.length && !payload.group_ids.length) {
+                this.error = "Choose learners or groups before assigning the course.";
+                return;
+            }
+            this.clearNotices();
+            this.busy = true;
+            try {
+                const saved = await this.request("POST", `/webapi/admin/courses/${course.id}/launch`, payload);
+                this.success = payload.access_mode === "public" ? "Course is public." : (payload.access_mode === "assignment_only" ? "Course assigned." : "Course kept private.");
+                await this.loadAdmin();
+                this.admin.selectedCourseId = Number(saved.id) || Number(course.id);
+                this.prepareCourseForm(this.activeAdminCourse || saved);
+                this.prepareCourseLaunchForm(this.activeAdminCourse || saved);
+                await this.refreshCourseReadiness();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async archiveCourse() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) return;
+            this.clearNotices();
+            this.busy = true;
+            try {
+                const payload = {
+                    title: course.title,
+                    subtitle: course.subtitle || "",
+                    summary: course.summary || "",
+                    level: course.level || "",
+                    language: course.language || "English",
+                    instructor_name: course.instructor_name || "",
+                    estimated_minutes: Number(course.estimated_minutes) || 0,
+                    skills: course.skills || [],
+                    learning_objectives: course.learning_objectives || [],
+                    visibility: "private",
+                    status: "archived",
+                    cover_url: course.cover_url || null,
+                    xp_reward: Number(course.xp_reward) || 0,
+                    completion_badge_enabled: Boolean(course.completion_badge_enabled),
+                    certificate_enabled: Boolean(course.certificate_enabled),
+                    badge_enabled: Boolean(course.badge_enabled),
+                    strict_media: Boolean(course.strict_media),
+                    max_media_violations: Number(course.max_media_violations) || 0,
+                };
+                await this.request("PATCH", `/webapi/admin/courses/${course.id}`, payload);
+                this.success = "Course archived.";
+                await this.loadAdmin();
+                this.prepareCourseForm(this.activeAdminCourse);
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async requestCourseAuthoringSuggestions() {
+            const form = this.admin.courseAuthoringForm;
+            const payload = {
+                title: String(form.title || this.admin.courseForm.title || this.activeAdminCourse?.title || "").trim(),
+                audience: String(form.audience || "").trim(),
+                goal: String(form.goal || "").trim(),
+                level: String(form.level || this.admin.courseForm.level || "").trim(),
+                duration_minutes: Number(form.duration_minutes) || Number(this.admin.courseForm.estimated_minutes) || 120,
+                skills: this.parseTextLines(form.skills_text || this.admin.courseForm.skills_text),
+            };
+            if (!payload.title) {
+                this.error = "Add a course title before asking for an outline.";
+                return;
+            }
+            this.clearNotices();
+            this.busy = true;
+            try {
+                this.admin.courseAuthoringSuggestion = await this.request("POST", "/webapi/admin/courses/authoring-suggestions", payload);
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        applyCourseSuggestion() {
+            const suggestion = this.admin.courseAuthoringSuggestion;
+            if (!suggestion?.course) return;
+            const course = suggestion.course;
+            this.admin.courseForm = {
+                ...this.admin.courseForm,
+                title: course.title || this.admin.courseForm.title,
+                subtitle: course.subtitle || this.admin.courseForm.subtitle,
+                summary: course.summary || this.admin.courseForm.summary,
+                level: course.level || this.admin.courseForm.level,
+                estimated_minutes: Number(course.estimated_minutes) || Number(this.admin.courseForm.estimated_minutes) || 0,
+                skills_text: this.linesFromList(course.skills || this.parseTextLines(this.admin.courseForm.skills_text)),
+                learning_objectives_text: this.linesFromList(course.learning_objectives || this.parseTextLines(this.admin.courseForm.learning_objectives_text)),
+            };
+            this.success = "Suggestion copied into the course overview. Save the course when ready.";
+        },
+        exportCourseLearners() {
+            const course = this.activeAdminCourse;
+            if (!course?.id) return;
+            window.location.href = `/webapi/admin/courses/${course.id}/export`;
+        },
         selectAdminCourse(courseId) {
             this.admin.selectedCourseId = Number(courseId) || 0;
             this.admin.coursePreviewBlockId = 0;
             this.admin.courseModalOpen = false;
+            this.admin.courseOverviewModalOpen = false;
+            this.admin.courseAuthoringModalOpen = false;
             this.admin.courseChapterCreateModalOpen = false;
             this.admin.courseChapterModalOpen = false;
             this.admin.courseSectionCreateModalOpen = false;
             this.admin.courseSectionModalOpen = false;
             this.admin.courseBlockModalOpen = false;
             this.prepareCourseForm(this.activeAdminCourse || null);
+            this.prepareCourseLaunchForm(this.activeAdminCourse || null);
+            if (this.admin.courseBuilderTab === "access") this.refreshCourseReadiness();
+            if (this.admin.courseBuilderTab === "learners") this.refreshCourseLearners();
+            if (this.admin.courseBuilderTab === "insights") {
+                this.refreshCourseAnalytics();
+                this.refreshCourseActivity();
+            }
         },
         openCreateCourseMode() {
             this.openCreateCourseModal();
@@ -4716,13 +5584,36 @@ createApp({
             this.admin.selectedCourseId = 0;
             this.admin.coursePreviewBlockId = 0;
             this.prepareCourseForm(null);
+            this.admin.courseOverviewModalOpen = false;
+            this.admin.courseAuthoringModalOpen = false;
             this.admin.courseModalOpen = true;
         },
         openEditCourseModal(course = this.activeAdminCourse) {
             if (!course?.id) return;
             this.admin.selectedCourseId = Number(course.id) || this.admin.selectedCourseId;
             this.prepareCourseForm(course);
+            this.admin.courseOverviewModalOpen = false;
+            this.admin.courseAuthoringModalOpen = false;
             this.admin.courseModalOpen = true;
+        },
+        openCourseOverviewModal() {
+            if (!this.activeAdminCourse?.id) return;
+            this.admin.courseModalOpen = false;
+            this.admin.courseAuthoringModalOpen = false;
+            this.admin.courseOverviewModalOpen = true;
+        },
+        closeCourseOverviewModal() {
+            this.admin.courseOverviewModalOpen = false;
+        },
+        openCourseAuthoringModal() {
+            if (!this.activeAdminCourse?.id) return;
+            this.prepareCourseForm(this.activeAdminCourse);
+            this.admin.courseModalOpen = false;
+            this.admin.courseOverviewModalOpen = false;
+            this.admin.courseAuthoringModalOpen = true;
+        },
+        closeCourseAuthoringModal() {
+            this.admin.courseAuthoringModalOpen = false;
         },
         closeCourseModal() {
             this.admin.courseModalOpen = false;
@@ -4734,6 +5625,8 @@ createApp({
         },
         clearCourseEditor() {
             this.admin.courseModalOpen = false;
+            this.admin.courseOverviewModalOpen = false;
+            this.admin.courseAuthoringModalOpen = false;
             this.admin.courseChapterCreateModalOpen = false;
             this.admin.courseChapterModalOpen = false;
             this.admin.courseSectionCreateModalOpen = false;
@@ -4744,17 +5637,26 @@ createApp({
             this.admin.courseForm = {
                 id: 0,
                 title: "",
+                subtitle: "",
                 summary: "",
+                level: "",
+                language: "English",
+                instructor_name: "",
+                estimated_minutes: 0,
+                skills_text: "",
+                learning_objectives_text: "",
                 visibility: "private",
                 status: "draft",
                 cover_url: "",
                 xp_reward: 100,
                 completion_badge_enabled: true,
-                strict_media: true,
+                certificate_enabled: false,
+                badge_enabled: true,
+                strict_media: false,
                 max_media_violations: 3,
             };
-            this.admin.chapterForm = { title: "", position: "" };
-            this.admin.courseSectionForm = { chapter_id: 0, title: "", position: "" };
+            this.admin.chapterForm = { title: "", description: "", estimated_minutes: 0, learning_objectives_text: "", position: "" };
+            this.admin.courseSectionForm = { chapter_id: 0, title: "", description: "", estimated_minutes: 0, position: "" };
             this.resetCourseBlockForm();
         },
         prepareCourseForm(course = null) {
@@ -4762,14 +5664,23 @@ createApp({
             this.admin.courseForm = {
                 id: Number(course?.id) || 0,
                 title: String(course?.title || ""),
+                subtitle: String(course?.subtitle || ""),
                 summary: String(course?.summary || ""),
+                level: String(course?.level || ""),
+                language: String(course?.language || "English"),
+                instructor_name: String(course?.instructor_name || ""),
+                estimated_minutes: Number(course?.estimated_minutes) || 0,
+                skills_text: this.linesFromList(course?.skills || []),
+                learning_objectives_text: this.linesFromList(course?.learning_objectives || []),
                 visibility: String(course?.visibility || "private"),
                 status: String(course?.status || "draft"),
                 cover_url: String(course?.cover_url || ""),
                 xp_reward: Number(course?.xp_reward) || 100,
                 completion_badge_enabled: course ? Boolean(course.completion_badge_enabled) : true,
-                strict_media: course ? Boolean(course.strict_media) : true,
-                max_media_violations: Number(course?.max_media_violations) || 3,
+                certificate_enabled: course ? Boolean(course.certificate_enabled) : false,
+                badge_enabled: course ? Boolean(course.badge_enabled) : true,
+                strict_media: course ? Boolean(course.strict_media) : false,
+                max_media_violations: Number(course?.max_media_violations ?? 3),
             };
             this.resetCourseBlockForm();
         },
@@ -4778,15 +5689,25 @@ createApp({
                 id: 0,
                 section_id: this.activeAdminCourseFirstSectionId,
                 title: "",
+                description: "",
                 block_type: "rich_text",
                 required: true,
                 content_html: "",
+                project_instructions: "",
+                discussion_prompt: "",
+                estimated_minutes: 0,
+                alt_text: "",
+                transcript: "",
+                source_label: "",
+                rubric_text: "",
+                completion_rule: "manual",
                 external_url: "",
                 asset_id: 0,
                 asset_label: "",
                 test_config_id: 0,
                 gate_type: "none",
                 completion_threshold_percent: 95,
+                strict_media: Boolean(this.activeAdminCourse?.strict_media),
                 max_media_violations: 3,
                 xp_reward: 10,
             };
@@ -4802,6 +5723,9 @@ createApp({
                 file: "File",
                 link: "Link",
                 assessment: "Assessment",
+                project: "Project",
+                discussion: "Discussion",
+                external_tool: "External Tool",
             };
             return labels[type] || "Content";
         },
@@ -4818,6 +5742,15 @@ createApp({
         },
         courseBlockCompletionLabel(block) {
             const threshold = Number(block?.completion_threshold_percent) || 0;
+            const ruleLabels = {
+                manual: "Manual completion",
+                view: "View item",
+                watch_threshold: "Watch threshold",
+                pass_assessment: "Pass assessment",
+                submit: "Submit project",
+                participate: "Participate",
+                launch: "Launch tool",
+            };
             if (block?.block_type === "assessment") {
                 const gateLabels = {
                     pre_test: "Pre-test",
@@ -4825,13 +5758,78 @@ createApp({
                     final: "Final",
                     after_completion: "After completion",
                 };
-                return gateLabels[block?.gate_type] || "Assessment";
+                return `${gateLabels[block?.gate_type] || "Assessment"} | ${ruleLabels[block?.completion_rule] || "Pass assessment"}`;
             }
             if (block?.block_type === "video" && threshold > 0) return `${threshold}% watched`;
-            return threshold > 0 ? `${threshold}% completion` : "Completion";
+            return ruleLabels[block?.completion_rule] || (threshold > 0 ? `${threshold}% completion` : "Completion");
+        },
+        courseVideoCompletionLabel(block) {
+            const info = this.courseVideoInfo(block);
+            if (info.mode === "external") {
+                return `${info.provider || "External video"} opens outside the platform`;
+            }
+            return this.courseBlockCompletionLabel(block);
+        },
+        async handleCourseVideoProgress(block, event) {
+            if (!block?.id || block?.progress?.status === "completed") return;
+            const video = event?.currentTarget;
+            const duration = Number(video?.duration) || 0;
+            const currentTime = Number(video?.currentTime) || 0;
+            if (!duration || !Number.isFinite(duration) || !Number.isFinite(currentTime)) return;
+            const progressPercent = Math.max(0, Math.min(100, (currentTime / duration) * 100));
+            const blockId = Number(block.id);
+            const existing = this.courseSession.media_watch?.[blockId] || {};
+            this.courseSession.media_watch = {
+                ...(this.courseSession.media_watch || {}),
+                [blockId]: {
+                    ...existing,
+                    progress_percent: progressPercent,
+                    media_position_seconds: Math.floor(currentTime),
+                    media_duration_seconds: Math.floor(duration),
+                },
+            };
+            const threshold = Math.max(Math.min(Number(block.completion_threshold_percent) || 95, 100), 1);
+            if (progressPercent < threshold || existing.completing) return;
+            this.courseSession.media_watch = {
+                ...(this.courseSession.media_watch || {}),
+                [blockId]: {
+                    ...this.courseSession.media_watch[blockId],
+                    completing: true,
+                },
+            };
+            await this.completeCourseBlock(block, progressPercent, {
+                media_position_seconds: Math.floor(currentTime),
+                media_duration_seconds: Math.floor(duration),
+            });
+        },
+        courseModuleStats(chapter) {
+            const blocks = [];
+            for (const section of chapter?.sections || []) {
+                for (const block of section.blocks || []) blocks.push(block);
+            }
+            const byType = blocks.reduce((counts, block) => {
+                const type = String(block.block_type || "content");
+                counts[type] = (counts[type] || 0) + 1;
+                return counts;
+            }, {});
+            return {
+                items: blocks.length,
+                required: blocks.filter((block) => block.required).length,
+                graded: blocks.filter((block) => block.block_type === "assessment" || block.block_type === "project").length,
+                estimated_minutes: blocks.reduce((total, block) => total + (Number(block.estimated_minutes) || 0), 0) || Number(chapter?.estimated_minutes) || 0,
+                byType,
+            };
+        },
+        courseReadinessCounts() {
+            const items = this.admin.courseReadiness?.items || [];
+            return {
+                total: items.length,
+                ready: items.filter((item) => item.ok).length,
+                blocked: items.filter((item) => !item.ok).length,
+            };
         },
         courseBlockMediaUrl(block) {
-            return block?.asset?.url || block?.external_url || "";
+            return this.courseBlockSourceUrl(block);
         },
         courseAssessmentLabel(block) {
             const test = block?.test_config;
@@ -4847,90 +5845,313 @@ createApp({
             if (!blockId) return;
             this.admin.coursePreviewBlockId = blockId;
         },
+        setCoursePreviewCollapsed(collapsed = !this.admin.coursePreviewCollapsed) {
+            this.admin.coursePreviewCollapsed = Boolean(collapsed);
+            if (!this.admin.coursePreviewCollapsed && Number(this.admin.coursePreviewWidth) < 300) {
+                this.admin.coursePreviewWidth = 390;
+            }
+        },
+        clampCoursePreviewWidth(value) {
+            const viewportLimit = typeof window === "undefined" ? 860 : Math.max(320, Math.min(860, Math.round(window.innerWidth * 0.58)));
+            return Math.min(Math.max(Math.round(Number(value) || 390), 300), viewportLimit);
+        },
+        resetCoursePreviewWidth() {
+            this.admin.coursePreviewWidth = 390;
+        },
+        startCoursePreviewResize(event) {
+            if (this.admin.coursePreviewCollapsed) return;
+            event?.preventDefault?.();
+            const startX = Number(event?.clientX) || 0;
+            const startWidth = this.clampCoursePreviewWidth(this.admin.coursePreviewWidth);
+            const resize = (moveEvent) => {
+                const delta = startX - (Number(moveEvent?.clientX) || startX);
+                this.admin.coursePreviewWidth = this.clampCoursePreviewWidth(startWidth + delta);
+            };
+            const release = () => {
+                this.admin.coursePreviewResizing = false;
+                window.removeEventListener("pointermove", resize, true);
+                window.removeEventListener("pointerup", release, true);
+                window.removeEventListener("pointercancel", release, true);
+                this._coursePreviewResizeCleanup = null;
+            };
+            if (this._coursePreviewResizeCleanup) this._coursePreviewResizeCleanup();
+            this._coursePreviewResizeCleanup = release;
+            this.admin.coursePreviewResizing = true;
+            window.addEventListener("pointermove", resize, true);
+            window.addEventListener("pointerup", release, true);
+            window.addEventListener("pointercancel", release, true);
+        },
+        handleCoursePreviewResizeKey(event) {
+            if (!event || this.admin.coursePreviewCollapsed) return;
+            const key = event.key;
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) return;
+            event.preventDefault();
+            if (key === "Home") {
+                this.admin.coursePreviewWidth = 300;
+            } else if (key === "End") {
+                this.admin.coursePreviewWidth = this.clampCoursePreviewWidth(860);
+            } else {
+                const step = event.shiftKey ? 80 : 32;
+                const direction = key === "ArrowLeft" ? 1 : -1;
+                this.admin.coursePreviewWidth = this.clampCoursePreviewWidth((Number(this.admin.coursePreviewWidth) || 390) + direction * step);
+            }
+        },
+        editCourseBlockField(block, field = "content") {
+            if (!block?.id) return;
+            this.editCourseBlock(block, field);
+        },
+        handleCoursePreviewEditKey(event, block, field = "content") {
+            if (!event || !["Enter", " "].includes(event.key)) return;
+            event.preventDefault();
+            this.editCourseBlockField(block, field);
+        },
         startCourseContentItem(section, blockType = "rich_text") {
             const sectionId = Number(section?.id) || this.activeAdminCourseFirstSectionId;
             this.resetCourseBlockForm();
             this.admin.courseBlockForm.section_id = sectionId;
             this.admin.courseBlockForm.block_type = blockType;
             this.admin.courseBlockForm.gate_type = blockType === "assessment" ? "inline" : "none";
+            const completionRules = {
+                video: "watch_threshold",
+                assessment: "pass_assessment",
+                project: "submit",
+                discussion: "participate",
+                external_tool: "launch",
+            };
+            this.admin.courseBlockForm.completion_rule = completionRules[blockType] || "manual";
             if (blockType === "assessment") this.admin.courseBlockForm.required = true;
             this.admin.courseBlockDraftOpen = true;
             this.admin.courseBlockModalOpen = true;
+            this.$nextTick(() => this.refreshCourseContentEditor());
         },
-        editCourseBlock(block) {
+        editCourseBlock(block, focusField = "") {
+            if (!block) return;
             this.selectCoursePreviewBlock(block);
             this.admin.courseBlockDraftOpen = false;
+            this.admin.courseBlockFocusField = focusField || "";
             this.admin.courseBlockForm = {
                 id: Number(block?.id) || 0,
                 section_id: Number(block?.section_id) || this.activeAdminCourseFirstSectionId,
                 title: String(block?.title || ""),
+                description: String(block?.description || ""),
                 block_type: String(block?.block_type || "rich_text"),
                 required: block ? Boolean(block.required) : true,
                 content_html: String(block?.content?.html || ""),
+                project_instructions: String(block?.content?.instructions || ""),
+                discussion_prompt: String(block?.content?.prompt || ""),
+                estimated_minutes: Number(block?.estimated_minutes) || 0,
+                alt_text: String(block?.alt_text || ""),
+                transcript: String(block?.transcript || ""),
+                source_label: String(block?.source_label || ""),
+                rubric_text: this.rubricToText(block?.rubric || {}),
+                completion_rule: String(block?.completion_rule || "manual"),
                 external_url: String(block?.external_url || ""),
                 asset_id: Number(block?.asset?.id) || 0,
                 asset_label: block?.asset?.filename || "",
                 test_config_id: Number(block?.test_config?.id) || 0,
                 gate_type: String(block?.gate_type || "none"),
                 completion_threshold_percent: Number(block?.completion_threshold_percent) || 95,
-                max_media_violations: Number(block?.max_media_violations) || 3,
+                strict_media: Boolean(block?.strict_media),
+                max_media_violations: Number(block?.max_media_violations ?? 3),
                 xp_reward: Number(block?.xp_reward) || 10,
             };
             this.admin.courseBlockModalOpen = true;
+            this.$nextTick(() => {
+                this.refreshCourseContentEditor();
+                this.focusCourseBlockModalField(focusField);
+            });
         },
         closeCourseBlockModal() {
             this.resetCourseBlockForm();
+        },
+        focusCourseBlockModalField(field = "") {
+            const normalized = String(field || "").trim();
+            if (!normalized) return;
+            if (["content", "notes", "instructions", "prompt"].includes(normalized)) {
+                const editor = this.$refs.courseContentEditor;
+                editor?.focus?.();
+                return;
+            }
+            const safeField = typeof CSS !== "undefined" && CSS.escape
+                ? CSS.escape(normalized)
+                : normalized.replace(/["\\]/g, "\\$&");
+            const selector = `[data-course-block-field="${safeField}"]`;
+            const target = this.adminDomRoot().querySelector(selector);
+            target?.focus?.();
+            const inputType = String(target?.getAttribute?.("type") || "").toLowerCase();
+            if (target && typeof target.select === "function" && ["INPUT", "TEXTAREA"].includes(target.tagName) && !["checkbox", "radio", "file"].includes(inputType)) {
+                target.select();
+            }
+        },
+        courseContentEditorField() {
+            const type = this.admin.courseBlockForm.block_type;
+            if (type === "project") return "project_instructions";
+            if (type === "discussion") return "discussion_prompt";
+            return "content_html";
+        },
+        courseContentEditorTitle() {
+            const type = this.admin.courseBlockForm.block_type;
+            if (type === "project") return "Project Instructions";
+            if (type === "discussion") return "Discussion Prompt";
+            if (type === "image") return "Image Notes";
+            if (type === "video") return "Video Notes";
+            if (type === "file") return "Resource Notes";
+            if (type === "link") return "Link Notes";
+            if (type === "external_tool") return "Tool Instructions";
+            if (type === "assessment") return "Assessment Instructions";
+            return "Lesson Body";
+        },
+        courseContentEditorPlaceholder() {
+            const type = this.admin.courseBlockForm.block_type;
+            if (type === "project") return "Describe the task, deliverable, and what a strong submission includes.";
+            if (type === "discussion") return "Ask one focused question learners can respond to.";
+            if (type === "image") return "Add formatted context, callouts, or inspection notes for this image.";
+            if (type === "video") return "Add viewing notes, key timestamps, or takeaways for this video.";
+            if (type === "file") return "Explain how learners should use this resource.";
+            if (type === "link") return "Add context for why this link matters and what to look for.";
+            if (type === "external_tool") return "Add launch instructions and completion expectations.";
+            if (type === "assessment") return "Add prep notes or rules learners should read before starting.";
+            return "Write the lesson here. Use the toolbar for headings, lists, quotes, and links.";
+        },
+        courseContentEditorValue() {
+            const field = this.courseContentEditorField();
+            return field ? String(this.admin.courseBlockForm[field] || "") : "";
+        },
+        normalizeCourseEditorHtml(html) {
+            const wrapper = document.createElement("div");
+            wrapper.innerHTML = String(html || "");
+            wrapper.querySelectorAll("div").forEach((node) => {
+                const paragraph = document.createElement("p");
+                while (node.firstChild) paragraph.appendChild(node.firstChild);
+                node.replaceWith(paragraph);
+            });
+            wrapper.querySelectorAll("*").forEach((node) => {
+                [...node.attributes].forEach((attr) => {
+                    if (["style", "class"].includes(attr.name) || attr.name.startsWith("on")) node.removeAttribute(attr.name);
+                });
+            });
+            return wrapper.innerHTML.trim();
+        },
+        refreshCourseContentEditor() {
+            const editor = this.$refs.courseContentEditor;
+            if (!editor) return;
+            document.execCommand("defaultParagraphSeparator", false, "p");
+            editor.innerHTML = this.courseContentEditorValue();
+        },
+        syncCourseContentEditor(event = null) {
+            const editor = event?.currentTarget || this.$refs.courseContentEditor;
+            const field = this.courseContentEditorField();
+            if (!editor || !field) return;
+            this.admin.courseBlockForm[field] = this.normalizeCourseEditorHtml(editor.innerHTML);
+        },
+        handleCourseBlockTypeChange() {
+            const completionRules = {
+                video: "watch_threshold",
+                assessment: "pass_assessment",
+                project: "submit",
+                discussion: "participate",
+                external_tool: "launch",
+            };
+            this.admin.courseBlockForm.completion_rule = completionRules[this.admin.courseBlockForm.block_type] || "manual";
+            this.admin.courseBlockForm.gate_type = this.admin.courseBlockForm.block_type === "assessment" ? "inline" : "none";
+            this.$nextTick(() => this.refreshCourseContentEditor());
+        },
+        formatCourseContent(command, value = null) {
+            const editor = this.$refs.courseContentEditor;
+            if (!editor) return;
+            editor.focus();
+            document.execCommand("defaultParagraphSeparator", false, "p");
+            document.execCommand(command, false, value);
+            this.syncCourseContentEditor({ currentTarget: editor });
+        },
+        formatCourseBlock(tag) {
+            this.formatCourseContent("formatBlock", tag);
+        },
+        insertCourseEditorLink() {
+            const raw = window.prompt("Link URL");
+            const url = String(raw || "").trim();
+            if (!url) return;
+            if (!/^https?:\/\//i.test(url)) {
+                this.error = "Use an http or https link.";
+                return;
+            }
+            this.formatCourseContent("createLink", url);
+            const editor = this.$refs.courseContentEditor;
+            if (!editor) return;
+            editor.querySelectorAll("a").forEach((link) => {
+                if (link.getAttribute("href") === url) {
+                    link.setAttribute("target", "_blank");
+                    link.setAttribute("rel", "noopener noreferrer");
+                }
+            });
+            this.syncCourseContentEditor({ currentTarget: editor });
+        },
+        pasteCourseEditorText(event) {
+            event.preventDefault();
+            const text = event.clipboardData?.getData("text/plain") || "";
+            document.execCommand("insertText", false, text);
+            this.$nextTick(() => this.syncCourseContentEditor());
         },
         openCourseChapterCreateModal() {
             if (!this.activeAdminCourse?.id) return;
             this.admin.chapterForm = {
                 title: "",
+                description: "",
+                estimated_minutes: 0,
+                learning_objectives_text: "",
                 position: this.activeAdminCourseChapters.length + 1,
             };
             this.admin.courseChapterCreateModalOpen = true;
         },
         closeCourseChapterCreateModal() {
             this.admin.courseChapterCreateModalOpen = false;
-            this.admin.chapterForm = { title: "", position: "" };
+            this.admin.chapterForm = { title: "", description: "", estimated_minutes: 0, learning_objectives_text: "", position: "" };
         },
         openCourseChapterEditModal(chapter) {
             if (!chapter?.id) return;
             this.admin.courseChapterEditForm = {
                 id: Number(chapter.id) || 0,
                 title: String(chapter.title || ""),
+                description: String(chapter.description || ""),
+                estimated_minutes: Number(chapter.estimated_minutes) || 0,
+                learning_objectives_text: this.linesFromList(chapter.learning_objectives || []),
                 position: Number(chapter.position) || "",
             };
             this.admin.courseChapterModalOpen = true;
         },
         closeCourseChapterEditModal() {
             this.admin.courseChapterModalOpen = false;
-            this.admin.courseChapterEditForm = { id: 0, title: "", position: "" };
+            this.admin.courseChapterEditForm = { id: 0, title: "", description: "", estimated_minutes: 0, learning_objectives_text: "", position: "" };
         },
         openCourseSectionCreateModal(chapter) {
             if (!chapter?.id) return;
             this.admin.courseSectionForm = {
                 chapter_id: Number(chapter.id) || 0,
                 title: "",
+                description: "",
+                estimated_minutes: 0,
                 position: (chapter.sections || []).length + 1,
             };
             this.admin.courseSectionCreateModalOpen = true;
         },
         closeCourseSectionCreateModal() {
             this.admin.courseSectionCreateModalOpen = false;
-            this.admin.courseSectionForm = { chapter_id: 0, title: "", position: "" };
+            this.admin.courseSectionForm = { chapter_id: 0, title: "", description: "", estimated_minutes: 0, position: "" };
         },
         openCourseSectionEditModal(section) {
             if (!section?.id) return;
             this.admin.courseSectionEditForm = {
                 id: Number(section.id) || 0,
                 title: String(section.title || ""),
+                description: String(section.description || ""),
+                estimated_minutes: Number(section.estimated_minutes) || 0,
                 position: Number(section.position) || "",
             };
             this.admin.courseSectionModalOpen = true;
         },
         closeCourseSectionEditModal() {
             this.admin.courseSectionModalOpen = false;
-            this.admin.courseSectionEditForm = { id: 0, title: "", position: "" };
+            this.admin.courseSectionEditForm = { id: 0, title: "", description: "", estimated_minutes: 0, position: "" };
         },
         courseSectionContentCount(section) {
             return Array.isArray(section?.blocks) ? section.blocks.length : 0;
@@ -4942,12 +6163,21 @@ createApp({
             const form = this.admin.courseForm;
             const payload = {
                 title: String(form.title || "").trim(),
+                subtitle: String(form.subtitle || "").trim(),
                 summary: String(form.summary || "").trim(),
+                level: String(form.level || "").trim(),
+                language: String(form.language || "English").trim() || "English",
+                instructor_name: String(form.instructor_name || "").trim(),
+                estimated_minutes: Number(form.estimated_minutes) || 0,
+                skills: this.parseTextLines(form.skills_text),
+                learning_objectives: this.parseTextLines(form.learning_objectives_text),
                 visibility: form.visibility || "private",
                 status: form.status || "draft",
                 cover_url: String(form.cover_url || "").trim() || null,
                 xp_reward: Number(form.xp_reward) || 0,
                 completion_badge_enabled: Boolean(form.completion_badge_enabled),
+                certificate_enabled: Boolean(form.certificate_enabled),
+                badge_enabled: Boolean(form.badge_enabled),
                 strict_media: Boolean(form.strict_media),
                 max_media_violations: Number(form.max_media_violations) || 0,
             };
@@ -4965,6 +6195,8 @@ createApp({
                 await this.loadAdmin();
                 this.admin.selectedCourseId = Number(saved.id) || this.admin.selectedCourseId;
                 this.prepareCourseForm(this.activeAdminCourse || saved);
+                this.prepareCourseLaunchForm(this.activeAdminCourse || saved);
+                if (this.admin.courseBuilderTab === "access") await this.refreshCourseReadiness();
                 this.admin.courseModalOpen = false;
             } catch (error) {
                 this.error = error.message;
@@ -5011,6 +6243,9 @@ createApp({
             try {
                 await this.request("POST", `/webapi/admin/courses/${course.id}/chapters`, {
                     title,
+                    description: String(this.admin.chapterForm.description || "").trim(),
+                    estimated_minutes: Number(this.admin.chapterForm.estimated_minutes) || 0,
+                    learning_objectives: this.parseTextLines(this.admin.chapterForm.learning_objectives_text),
                     position: Number(this.admin.chapterForm.position) || null,
                 });
                 this.closeCourseChapterCreateModal();
@@ -5029,6 +6264,8 @@ createApp({
             try {
                 await this.request("POST", `/webapi/admin/course-chapters/${chapterId}/sections`, {
                     title,
+                    description: String(this.admin.courseSectionForm.description || "").trim(),
+                    estimated_minutes: Number(this.admin.courseSectionForm.estimated_minutes) || 0,
                     position: Number(this.admin.courseSectionForm.position) || null,
                 });
                 this.closeCourseSectionCreateModal();
@@ -5048,6 +6285,9 @@ createApp({
             try {
                 await this.request("PATCH", `/webapi/admin/course-chapters/${chapterId}`, {
                     title,
+                    description: String(chapter?.description || "").trim(),
+                    estimated_minutes: Number(chapter?.estimated_minutes) || 0,
+                    learning_objectives: this.parseTextLines(chapter?.learning_objectives_text),
                     position: Number(chapter?.position) || null,
                 });
                 this.success = "Chapter updated.";
@@ -5067,6 +6307,8 @@ createApp({
             try {
                 await this.request("PATCH", `/webapi/admin/course-sections/${sectionId}`, {
                     title,
+                    description: String(section?.description || "").trim(),
+                    estimated_minutes: Number(section?.estimated_minutes) || 0,
                     position: Number(section?.position) || null,
                 });
                 this.success = "Section updated.";
@@ -5078,26 +6320,60 @@ createApp({
                 this.busy = false;
             }
         },
+        async deleteCourseSection(section = this.admin.courseSectionEditForm) {
+            const sectionId = Number(section?.id) || 0;
+            if (!sectionId) return;
+            const deletingPreview = Number(this.activeAdminCoursePreviewBlock?.section_id) === sectionId;
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("DELETE", `/webapi/admin/course-sections/${sectionId}`);
+                this.success = "Section deleted.";
+                this.closeCourseSectionEditModal();
+                await this.loadAdmin();
+                if (deletingPreview) this.admin.coursePreviewBlockId = 0;
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
         courseBlockPayload() {
             const form = this.admin.courseBlockForm;
             const content = {};
-            if (form.block_type === "rich_text") content.html = form.content_html || "";
+            if (form.block_type === "project") {
+                content.instructions = form.project_instructions || form.content_html || "";
+                content.submission_type = "text";
+            } else if (form.block_type === "discussion") {
+                content.prompt = form.discussion_prompt || form.content_html || "";
+            } else {
+                content.html = form.content_html || "";
+            }
             return {
                 section_id: Number(form.section_id) || this.activeAdminCourseFirstSectionId,
                 title: String(form.title || "").trim(),
+                description: String(form.description || "").trim(),
                 block_type: form.block_type || "rich_text",
                 required: Boolean(form.required),
                 content,
+                estimated_minutes: Number(form.estimated_minutes) || 0,
+                alt_text: String(form.alt_text || "").trim(),
+                transcript: String(form.transcript || "").trim(),
+                source_label: String(form.source_label || "").trim(),
+                rubric: this.rubricFromText(form.rubric_text),
+                completion_rule: String(form.completion_rule || "manual"),
                 asset_id: Number(form.asset_id) || null,
                 external_url: String(form.external_url || "").trim() || null,
                 test_config_id: Number(form.test_config_id) || null,
                 gate_type: form.block_type === "assessment" ? (form.gate_type || "inline") : "none",
                 completion_threshold_percent: Number(form.completion_threshold_percent) || 95,
+                strict_media: Boolean(form.strict_media),
                 max_media_violations: Number(form.max_media_violations) || 0,
                 xp_reward: Number(form.xp_reward) || 0,
             };
         },
         async saveCourseBlock() {
+            this.syncCourseContentEditor();
             const payload = this.courseBlockPayload();
             if (!payload.section_id || !payload.title) {
                 this.error = "Content item needs a section and title.";
@@ -5117,6 +6393,22 @@ createApp({
                 this.resetCourseBlockForm();
                 await this.loadAdmin();
                 if (previewBlockId) this.admin.coursePreviewBlockId = previewBlockId;
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async duplicateCourseBlock(block) {
+            if (!block?.id) return;
+            const payload = this.courseBlockPayloadFromBlock(block, Number(block.section_id), Number(block.position || 0) + 1);
+            payload.title = `Copy of ${payload.title}`.slice(0, 220);
+            this.clearNotices();
+            this.busy = true;
+            try {
+                await this.request("POST", `/webapi/admin/course-sections/${payload.section_id}/blocks`, payload);
+                this.success = "Content item duplicated.";
+                await this.loadAdmin();
             } catch (error) {
                 this.error = error.message;
             } finally {
@@ -5788,7 +7080,7 @@ createApp({
                 this.admin.assignments = data.assignments || [];
                 this.admin.learning_assignments = data.learning_assignments || [];
                 this.admin.groups = data.groups || [];
-                this.admin.courses = data.courses || [];
+                this.admin.courses = (data.courses || []).map((course) => this.normalizeCourse(course));
                 this.admin.test_configs = (data.test_configs || []).map((item) => ({
                     ...item,
                     duration_minutes: Math.max(1, Math.floor(Number(item.duration_seconds || 0) / 60)),
@@ -5807,6 +7099,7 @@ createApp({
                 if (this.admin.activeTab === "courses" && !this.admin.courseModalOpen) {
                     if (this.activeAdminCourse) this.prepareCourseForm(this.activeAdminCourse);
                     else this.clearCourseEditor();
+                    this.prepareCourseLaunchForm(this.activeAdminCourse || null);
                 }
                 const availableConfigIds = new Set(this.admin.test_configs.map((item) => item.id));
                 if (!availableConfigIds.has(Number(this.admin.selectedTestConfigId))) {
@@ -5982,6 +7275,7 @@ createApp({
         this.destroyMotionSystem();
         this.destroyAdminSortables();
         this.destroySettingsSortables();
+        if (this._coursePreviewResizeCleanup) this._coursePreviewResizeCleanup();
         document.removeEventListener("visibilitychange", this.handleTestVisibilityChange);
         window.removeEventListener("blur", this.handleTestWindowBlur);
         window.removeEventListener("pagehide", this.handleTestPageHide);

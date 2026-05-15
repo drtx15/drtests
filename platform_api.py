@@ -102,17 +102,36 @@ PUBLIC_PROFILE_DEFAULT_COLORS = {
     "public_profile_warning_color": "#e5bb76",
     "public_profile_banner_overlay_color": "#071014",
 }
-PUBLIC_PROFILE_DEFAULT_SECTION_ORDER = "stats,topics,weekly,recent,achievements"
-PUBLIC_PROFILE_SECTION_KEYS = {"stats", "topics", "weekly", "recent", "achievements"}
+PUBLIC_PROFILE_SCORE_SECTION_KEYS = ("score", "outcomes", "totals")
+PUBLIC_PROFILE_DEFAULT_SECTION_ORDER = "score,outcomes,totals,topics,weekly,recent,achievements"
+PUBLIC_PROFILE_SECTION_KEYS = {"score", "outcomes", "totals", "topics", "weekly", "recent", "achievements", "stats"}
+PUBLIC_PROFILE_LAYOUT_WIDTHS = {"full", "wide", "half", "third"}
+PUBLIC_PROFILE_LAYOUT_DENSITIES = {"compact", "normal", "tall"}
+PUBLIC_PROFILE_LAYOUT_ALIGNS = {"stretch", "left", "center", "right"}
+PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT_MAP = {
+    "score": {"width": "half", "density": "normal", "align": "stretch"},
+    "outcomes": {"width": "half", "density": "normal", "align": "stretch"},
+    "totals": {"width": "full", "density": "compact", "align": "stretch"},
+    "topics": {"width": "full", "density": "normal", "align": "stretch"},
+    "weekly": {"width": "half", "density": "normal", "align": "stretch"},
+    "recent": {"width": "half", "density": "normal", "align": "stretch"},
+    "achievements": {"width": "full", "density": "compact", "align": "stretch"},
+}
+PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT = json.dumps(PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT_MAP, separators=(",", ":"))
+PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT = 6
+PUBLIC_PROFILE_RECENT_ATTEMPTS_MAX = 20
 PUBLIC_PROFILE_AVATAR_SHAPES = {"circle", "rounded", "square"}
 PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE = "circle"
 PUBLIC_PROFILE_ANIMATION_STYLES = {"none", "breath", "shine", "glow", "float", "pulse"}
 PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE = "none"
 PUBLIC_PROFILE_NUMERIC_DEFAULTS = {
     "public_profile_panel_opacity": 94,
+    "public_profile_block_opacity": 88,
     "public_profile_background_dim": 60,
     "public_profile_background_blur": 0,
     "public_profile_banner_height": 160,
+    "public_profile_banner_opacity": 58,
+    "public_profile_banner_depth": 360,
     "public_profile_card_radius": 8,
     "public_profile_content_width": 1120,
     "public_profile_section_gap": 18,
@@ -160,6 +179,7 @@ class AttemptStatus(str, Enum):
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     FAILED = "failed"
+    ABANDONED = "abandoned"
 
 
 class TestConfigStatus(str, Enum):
@@ -212,6 +232,9 @@ class CourseBlockType(str, Enum):
     FILE = "file"
     LINK = "link"
     ASSESSMENT = "assessment"
+    PROJECT = "project"
+    DISCUSSION = "discussion"
+    EXTERNAL_TOOL = "external_tool"
 
 
 class CourseGateType(str, Enum):
@@ -228,6 +251,7 @@ class LearningProgressStatus(str, Enum):
     COMPLETED = "completed"
     LOCKED = "locked"
     FAILED = "failed"
+    ABANDONED = "abandoned"
 
 
 class LearningAssignmentTargetType(str, Enum):
@@ -268,21 +292,29 @@ class User(Base):
     public_profile_warning_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
     public_profile_banner_overlay_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
     public_profile_panel_opacity: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"])
+    public_profile_block_opacity: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_block_opacity"])
     public_profile_background_dim: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"])
     public_profile_background_blur: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"])
     public_profile_banner_height: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"])
+    public_profile_banner_opacity: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_opacity"])
+    public_profile_banner_depth: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_depth"])
     public_profile_card_radius: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"])
     public_profile_content_width: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"])
     public_profile_section_gap: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"])
     public_profile_avatar_shape: Mapped[str] = mapped_column(String(20), default=PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE)
     public_profile_animation_style: Mapped[str] = mapped_column(String(20), default=PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE)
     public_profile_section_order: Mapped[str] = mapped_column(String(240), default=PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)
+    public_profile_section_layout: Mapped[str] = mapped_column(Text, default=PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT)
     public_profile_show_avatar: Mapped[bool] = mapped_column(Boolean, default=True)
     public_profile_show_banner: Mapped[bool] = mapped_column(Boolean, default=True)
     public_profile_show_bio: Mapped[bool] = mapped_column(Boolean, default=True)
     public_profile_show_stats: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_score: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_outcomes: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_show_totals: Mapped[bool] = mapped_column(Boolean, default=True)
     public_profile_show_topics: Mapped[bool] = mapped_column(Boolean, default=True)
     public_profile_show_recent: Mapped[bool] = mapped_column(Boolean, default=True)
+    public_profile_recent_attempts_limit: Mapped[int] = mapped_column(Integer, default=PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT)
     public_profile_show_weekly: Mapped[bool] = mapped_column(Boolean, default=True)
     public_profile_show_email: Mapped[bool] = mapped_column(Boolean, default=False)
     public_profile_show_role: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -567,9 +599,10 @@ class Award(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    attempt_id: Mapped[int] = mapped_column(ForeignKey("attempts.id"), index=True)
-    test_config_id: Mapped[int] = mapped_column(ForeignKey("test_configs.id"), index=True)
+    attempt_id: Mapped[int | None] = mapped_column(ForeignKey("attempts.id"), nullable=True, index=True)
+    test_config_id: Mapped[int | None] = mapped_column(ForeignKey("test_configs.id"), nullable=True, index=True)
     test_version_id: Mapped[int | None] = mapped_column(ForeignKey("test_versions.id"), nullable=True, index=True)
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), nullable=True, index=True)
     award_type: Mapped[str] = mapped_column(String(30), default=AwardType.BADGE.value)
     title: Mapped[str] = mapped_column(String(220))
     public_visible: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -617,14 +650,23 @@ class Course(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(220), index=True)
     slug: Mapped[str] = mapped_column(String(240), unique=True, index=True)
+    subtitle: Mapped[str] = mapped_column(String(260), default="")
     summary: Mapped[str] = mapped_column(Text, default="")
+    level: Mapped[str] = mapped_column(String(80), default="")
+    language: Mapped[str] = mapped_column(String(80), default="English")
+    instructor_name: Mapped[str] = mapped_column(String(160), default="")
+    estimated_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    skills_json: Mapped[str] = mapped_column(Text, default="[]")
+    learning_objectives_json: Mapped[str] = mapped_column(Text, default="[]")
     status: Mapped[str] = mapped_column(String(20), default=CourseStatus.DRAFT.value, index=True)
     visibility: Mapped[str] = mapped_column(String(30), default=CourseVisibility.PRIVATE.value, index=True)
     cover_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
     cover_url: Mapped[str | None] = mapped_column(String(800), nullable=True)
     xp_reward: Mapped[int] = mapped_column(Integer, default=100)
     completion_badge_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    strict_media: Mapped[bool] = mapped_column(Boolean, default=True)
+    certificate_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    badge_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    strict_media: Mapped[bool] = mapped_column(Boolean, default=False)
     max_media_violations: Mapped[int] = mapped_column(Integer, default=3)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
@@ -643,6 +685,9 @@ class CourseChapter(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
     title: Mapped[str] = mapped_column(String(220))
+    description: Mapped[str] = mapped_column(Text, default="")
+    estimated_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    learning_objectives_json: Mapped[str] = mapped_column(Text, default="[]")
     position: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
 
@@ -660,6 +705,8 @@ class CourseSection(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("course_chapters.id"), index=True)
     title: Mapped[str] = mapped_column(String(220))
+    description: Mapped[str] = mapped_column(Text, default="")
+    estimated_minutes: Mapped[int] = mapped_column(Integer, default=0)
     position: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
 
@@ -677,15 +724,23 @@ class CourseBlock(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     section_id: Mapped[int] = mapped_column(ForeignKey("course_sections.id"), index=True)
     title: Mapped[str] = mapped_column(String(220))
+    description: Mapped[str] = mapped_column(Text, default="")
     block_type: Mapped[str] = mapped_column(String(30), default=CourseBlockType.RICH_TEXT.value, index=True)
     position: Mapped[int] = mapped_column(Integer, default=1)
     required: Mapped[bool] = mapped_column(Boolean, default=True)
     content_json: Mapped[str] = mapped_column(Text, default="{}")
+    estimated_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    alt_text: Mapped[str] = mapped_column(Text, default="")
+    transcript: Mapped[str] = mapped_column(Text, default="")
+    source_label: Mapped[str] = mapped_column(String(220), default="")
+    rubric_json: Mapped[str] = mapped_column(Text, default="{}")
+    completion_rule: Mapped[str] = mapped_column(String(40), default="manual")
     asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
     external_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     test_config_id: Mapped[int | None] = mapped_column(ForeignKey("test_configs.id"), nullable=True, index=True)
     gate_type: Mapped[str] = mapped_column(String(30), default=CourseGateType.NONE.value, index=True)
     completion_threshold_percent: Mapped[int] = mapped_column(Integer, default=95)
+    strict_media: Mapped[bool] = mapped_column(Boolean, default=False)
     max_media_violations: Mapped[int] = mapped_column(Integer, default=3)
     xp_reward: Mapped[int] = mapped_column(Integer, default=10)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
@@ -704,7 +759,13 @@ class CourseProgress(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     status: Mapped[str] = mapped_column(String(30), default=LearningProgressStatus.IN_PROGRESS.value, index=True)
     percent_complete: Mapped[float] = mapped_column(Float, default=0.0)
+    enrollment_source: Mapped[str] = mapped_column(String(40), default="self")
+    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("learning_assignments.id"), nullable=True, index=True)
+    deadline_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    last_activity_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     xp_awarded: Mapped[bool] = mapped_column(Boolean, default=False)
+    badge_awarded_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    certificate_awarded_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     started_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
@@ -721,6 +782,7 @@ class CourseBlockProgress(Base):
     progress_percent: Mapped[float] = mapped_column(Float, default=0.0)
     media_position_seconds: Mapped[int] = mapped_column(Integer, default=0)
     media_duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    response_text: Mapped[str] = mapped_column(Text, default="")
     violations: Mapped[int] = mapped_column(Integer, default=0)
     attempt_id: Mapped[int | None] = mapped_column(ForeignKey("attempts.id"), nullable=True, index=True)
     completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
@@ -985,6 +1047,7 @@ def serialize_award(award: "Award") -> AwardOut:
         test_config_id=award.test_config_id,
         test_version_id=award.test_version_id,
         attempt_id=award.attempt_id,
+        course_id=award.course_id,
         public_visible=bool(award.public_visible),
         asset_svg=award.asset_svg,
         issued_at=award.issued_at,
@@ -1219,7 +1282,7 @@ def serialize_assignment_user(db: Session, assignment: "Assignment", user: "User
         return None
     attempts = assignment_attempts(db, assignment.id, user.id)
     finalized = [item for item in attempts if item.status != AttemptStatus.IN_PROGRESS.value]
-    passed = any(item.passed and not item.disqualified for item in finalized)
+    passed = any(item.passed and not item.disqualified and not attempt_is_abandoned(item) for item in finalized)
     deadline_passed = bool(assignment.deadline_at and assignment.deadline_at < dt.datetime.utcnow())
     attempts_used = len(finalized)
     can_start = (
@@ -1496,12 +1559,49 @@ def sanitize_public_section_order(value: str | None) -> str:
     result: list[str] = []
     for key in value.split(","):
         clean = key.strip().lower()
-        if clean in PUBLIC_PROFILE_SECTION_KEYS and clean not in result:
-            result.append(clean)
+        if clean not in PUBLIC_PROFILE_SECTION_KEYS:
+            continue
+        expanded = PUBLIC_PROFILE_SCORE_SECTION_KEYS if clean == "stats" else (clean,)
+        for section_key in expanded:
+            if section_key not in result:
+                result.append(section_key)
     for key in PUBLIC_PROFILE_DEFAULT_SECTION_ORDER.split(","):
         if key not in result:
             result.append(key)
     return ",".join(result)
+
+
+def sanitize_public_section_layout(value: str | None) -> str:
+    if value is None:
+        return PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT
+    raw = value.strip()
+    if not raw:
+        return PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT
+    if len(raw) > 1400:
+        raise HTTPException(status_code=400, detail="Profile section layout is too large.")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Profile section layout is not valid JSON.") from exc
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Profile section layout is not valid.")
+
+    clean_layout: dict[str, dict[str, str]] = {}
+    legacy_stats_layout = data.get("stats") if isinstance(data.get("stats"), dict) else {}
+    for key in PUBLIC_PROFILE_DEFAULT_SECTION_ORDER.split(","):
+        defaults = PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT_MAP[key]
+        item = data.get(key)
+        if not isinstance(item, dict):
+            item = legacy_stats_layout if key in PUBLIC_PROFILE_SCORE_SECTION_KEYS else {}
+        width = str(item.get("width") or defaults["width"]).strip().lower()
+        density = str(item.get("density") or defaults["density"]).strip().lower()
+        align = str(item.get("align") or defaults["align"]).strip().lower()
+        clean_layout[key] = {
+            "width": width if width in PUBLIC_PROFILE_LAYOUT_WIDTHS else defaults["width"],
+            "density": density if density in PUBLIC_PROFILE_LAYOUT_DENSITIES else defaults["density"],
+            "align": align if align in PUBLIC_PROFILE_LAYOUT_ALIGNS else defaults["align"],
+        }
+    return json.dumps(clean_layout, separators=(",", ":"))
 
 
 def clean_public_text(value: str | None) -> str | None:
@@ -1578,7 +1678,7 @@ def unique_course_slug(db: Session, title: str, existing_id: int | None = None) 
         index += 1
 
 
-def validate_https_or_relative_url(value: str | None, *, allow_blank: bool = True) -> str | None:
+def validate_web_or_relative_url(value: str | None, *, allow_blank: bool = True) -> str | None:
     raw = str(value or "").strip()
     if not raw:
         if allow_blank:
@@ -1586,13 +1686,13 @@ def validate_https_or_relative_url(value: str | None, *, allow_blank: bool = Tru
         raise HTTPException(status_code=400, detail="URL is required.")
     if len(raw) > 1000:
         raise HTTPException(status_code=400, detail="URL must be 1000 characters or shorter.")
+    if any(ord(character) < 32 for character in raw):
+        raise HTTPException(status_code=400, detail="URL contains invalid characters.")
     if raw.startswith("/static/uploads/"):
         return raw
     parsed = urlsplit(raw)
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
-        raise HTTPException(status_code=400, detail="Use an https URL or an uploaded platform asset.")
-    if any(ord(character) < 32 for character in raw):
-        raise HTTPException(status_code=400, detail="URL contains invalid characters.")
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Use an http/https URL or an uploaded platform asset.")
     return raw
 
 
@@ -1664,7 +1764,7 @@ class RichTextSanitizer(HTMLParser):
             raw_value = str(value or "").strip()
             if key in {"href", "src"}:
                 try:
-                    raw_value = validate_https_or_relative_url(raw_value, allow_blank=False) or ""
+                    raw_value = validate_web_or_relative_url(raw_value, allow_blank=False) or ""
                 except HTTPException:
                     continue
             if tag == "a" and key == "target" and raw_value != "_blank":
@@ -1709,6 +1809,34 @@ def parse_json_object(value: str | None) -> dict:
     except json.JSONDecodeError:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def parse_json_list(value: str | None) -> list:
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except json.JSONDecodeError:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def clean_text_list(items: list[str] | None, *, max_items: int = 40, max_len: int = 160) -> list[str]:
+    output: list[str] = []
+    seen: set[str] = set()
+    for item in items or []:
+        value = str(item or "").strip()
+        if not value:
+            continue
+        value = value[:max_len]
+        key = value.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        output.append(value)
+        if len(output) >= max_items:
+            break
+    return output
 
 
 def split_minio_endpoint(value: str, default_secure: bool) -> tuple[str, bool]:
@@ -2117,21 +2245,29 @@ class UserOut(BaseModel):
     public_profile_warning_color: str | None = None
     public_profile_banner_overlay_color: str | None = None
     public_profile_panel_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    public_profile_block_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_block_opacity"]
     public_profile_background_dim: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]
     public_profile_background_blur: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]
     public_profile_banner_height: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    public_profile_banner_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_opacity"]
+    public_profile_banner_depth: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_depth"]
     public_profile_card_radius: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]
     public_profile_content_width: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]
     public_profile_section_gap: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]
     public_profile_avatar_shape: str = PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
     public_profile_animation_style: str = PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
     public_profile_section_order: str = PUBLIC_PROFILE_DEFAULT_SECTION_ORDER
+    public_profile_section_layout: str = PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT
     public_profile_show_avatar: bool = True
     public_profile_show_banner: bool = True
     public_profile_show_bio: bool = True
     public_profile_show_stats: bool = True
+    public_profile_show_score: bool = True
+    public_profile_show_outcomes: bool = True
+    public_profile_show_totals: bool = True
     public_profile_show_topics: bool = True
     public_profile_show_recent: bool = True
+    public_profile_recent_attempts_limit: int = PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT
     public_profile_show_weekly: bool = True
     public_profile_show_email: bool = False
     public_profile_show_role: bool = True
@@ -2258,6 +2394,11 @@ class SubmitAttemptIn(BaseModel):
     time_spent_seconds: dict[int, int] = Field(default_factory=dict)
 
 
+class AbandonAttemptIn(BaseModel):
+    reason: str = Field(default="learner_abandoned", max_length=120)
+    time_spent_seconds: dict[int, int] = Field(default_factory=dict)
+
+
 class SubmitAttemptOut(BaseModel):
     attempt_id: int
     passed: bool
@@ -2267,6 +2408,7 @@ class SubmitAttemptOut(BaseModel):
     success_percent: float
     remaining_credits: int
     disqualified: bool = False
+    abandoned: bool = False
     review_available: bool = True
 
 
@@ -2286,9 +2428,10 @@ class AwardOut(BaseModel):
     id: int
     award_type: AwardType
     title: str
-    test_config_id: int
+    test_config_id: int | None = None
     test_version_id: int | None = None
-    attempt_id: int
+    attempt_id: int | None = None
+    course_id: int | None = None
     public_visible: bool
     asset_svg: str | None = None
     issued_at: dt.datetime
@@ -2299,6 +2442,8 @@ class ProfileStatsOut(BaseModel):
     tests_done: int
     passed_tests: int
     failed_tests: int
+    disqualified_tests: int = 0
+    abandoned_tests: int = 0
     success_rate_percent: float
     awards: list[AwardOut] = Field(default_factory=list)
 
@@ -2322,21 +2467,29 @@ class AccountSettingsOut(BaseModel):
     public_profile_warning_color: str | None = None
     public_profile_banner_overlay_color: str | None = None
     public_profile_panel_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    public_profile_block_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_block_opacity"]
     public_profile_background_dim: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]
     public_profile_background_blur: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]
     public_profile_banner_height: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    public_profile_banner_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_opacity"]
+    public_profile_banner_depth: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_depth"]
     public_profile_card_radius: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]
     public_profile_content_width: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]
     public_profile_section_gap: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]
     public_profile_avatar_shape: str = PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
     public_profile_animation_style: str = PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
     public_profile_section_order: str = PUBLIC_PROFILE_DEFAULT_SECTION_ORDER
+    public_profile_section_layout: str = PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT
     public_profile_show_avatar: bool = True
     public_profile_show_banner: bool = True
     public_profile_show_bio: bool = True
     public_profile_show_stats: bool = True
+    public_profile_show_score: bool = True
+    public_profile_show_outcomes: bool = True
+    public_profile_show_totals: bool = True
     public_profile_show_topics: bool = True
     public_profile_show_recent: bool = True
+    public_profile_recent_attempts_limit: int = PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT
     public_profile_show_weekly: bool = True
     public_profile_show_email: bool = False
     public_profile_show_role: bool = True
@@ -2361,21 +2514,29 @@ class AccountSettingsIn(BaseModel):
     public_profile_warning_color: str | None = Field(default=None, max_length=20)
     public_profile_banner_overlay_color: str | None = Field(default=None, max_length=20)
     public_profile_panel_opacity: int | None = Field(default=None, ge=55, le=100)
+    public_profile_block_opacity: int | None = Field(default=None, ge=20, le=100)
     public_profile_background_dim: int | None = Field(default=None, ge=0, le=90)
     public_profile_background_blur: int | None = Field(default=None, ge=0, le=20)
     public_profile_banner_height: int | None = Field(default=None, ge=80, le=320)
+    public_profile_banner_opacity: int | None = Field(default=None, ge=0, le=100)
+    public_profile_banner_depth: int | None = Field(default=None, ge=120, le=900)
     public_profile_card_radius: int | None = Field(default=None, ge=0, le=20)
     public_profile_content_width: int | None = Field(default=None, ge=760, le=1400)
     public_profile_section_gap: int | None = Field(default=None, ge=8, le=32)
     public_profile_avatar_shape: str | None = Field(default=None, max_length=20)
     public_profile_animation_style: str | None = Field(default=None, max_length=20)
     public_profile_section_order: str | None = Field(default=None, max_length=240)
+    public_profile_section_layout: str | None = Field(default=None, max_length=1400)
     public_profile_show_avatar: bool | None = None
     public_profile_show_banner: bool | None = None
     public_profile_show_bio: bool | None = None
     public_profile_show_stats: bool | None = None
+    public_profile_show_score: bool | None = None
+    public_profile_show_outcomes: bool | None = None
+    public_profile_show_totals: bool | None = None
     public_profile_show_topics: bool | None = None
     public_profile_show_recent: bool | None = None
+    public_profile_recent_attempts_limit: int | None = Field(default=None, ge=1, le=PUBLIC_PROFILE_RECENT_ATTEMPTS_MAX)
     public_profile_show_weekly: bool | None = None
     public_profile_show_email: bool | None = None
     public_profile_show_role: bool | None = None
@@ -2387,6 +2548,7 @@ class PublicProfileTopicStatOut(BaseModel):
     passed: int
     failed: int
     disqualified: int
+    abandoned: int = 0
     avg_score_percent: float
     best_score_percent: float
     latest_score_percent: float
@@ -2399,6 +2561,7 @@ class PublicProfileRecentResultOut(BaseModel):
     success_percent: float
     passed: bool
     disqualified: bool
+    abandoned: bool = False
     ended_at: dt.datetime | None = None
 
 
@@ -2408,6 +2571,7 @@ class PublicProfileWeekOut(BaseModel):
     passed: int
     failed: int
     disqualified: int
+    abandoned: int = 0
     avg_score_percent: float
 
 
@@ -2434,21 +2598,29 @@ class PublicProfileOut(BaseModel):
     public_profile_warning_color: str | None = None
     public_profile_banner_overlay_color: str | None = None
     public_profile_panel_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    public_profile_block_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_block_opacity"]
     public_profile_background_dim: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]
     public_profile_background_blur: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]
     public_profile_banner_height: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    public_profile_banner_opacity: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_opacity"]
+    public_profile_banner_depth: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_depth"]
     public_profile_card_radius: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]
     public_profile_content_width: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]
     public_profile_section_gap: int = PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]
     public_profile_avatar_shape: str = PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE
     public_profile_animation_style: str = PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE
     public_profile_section_order: str = PUBLIC_PROFILE_DEFAULT_SECTION_ORDER
+    public_profile_section_layout: str = PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT
     public_profile_show_avatar: bool = True
     public_profile_show_banner: bool = True
     public_profile_show_bio: bool = True
     public_profile_show_stats: bool = True
+    public_profile_show_score: bool = True
+    public_profile_show_outcomes: bool = True
+    public_profile_show_totals: bool = True
     public_profile_show_topics: bool = True
     public_profile_show_recent: bool = True
+    public_profile_recent_attempts_limit: int = PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT
     public_profile_show_weekly: bool = True
     public_profile_show_email: bool = False
     public_profile_show_role: bool = True
@@ -2456,6 +2628,7 @@ class PublicProfileOut(BaseModel):
     passed_tests: int | None = None
     failed_tests: int | None = None
     disqualified_tests: int | None = None
+    abandoned_tests: int | None = None
     success_rate_percent: float | None = None
     average_score_percent: float | None = None
     best_score_percent: float | None = None
@@ -2475,6 +2648,7 @@ class AttemptAdminOut(BaseModel):
     cheat_violations: int
     passed: bool
     disqualified: bool
+    abandoned: bool = False
     started_at: dt.datetime
     ended_at: dt.datetime | None
     topic_name: str
@@ -2486,6 +2660,8 @@ class UserAdminStatsOut(BaseModel):
     tests_done: int
     passed_tests: int
     failed_tests: int
+    disqualified_tests: int = 0
+    abandoned_tests: int = 0
     success_rate_percent: float
     attempts: list[AttemptAdminOut]
 
@@ -2578,6 +2754,7 @@ class SocialResultOut(BaseModel):
     max_score: int
     passed: bool
     disqualified: bool
+    abandoned: bool = False
     success_percent: float
     ended_at: dt.datetime | None
 
@@ -2741,6 +2918,7 @@ class CourseBlockProgressOut(BaseModel):
     progress_percent: float = 0.0
     media_position_seconds: int = 0
     media_duration_seconds: int = 0
+    response_text: str = ""
     violations: int = 0
     completed_at: dt.datetime | None = None
     attempt_id: int | None = None
@@ -2750,15 +2928,23 @@ class CourseBlockOut(BaseModel):
     id: int
     section_id: int
     title: str
+    description: str = ""
     block_type: CourseBlockType
     position: int
     required: bool
     content: dict = Field(default_factory=dict)
+    estimated_minutes: int = 0
+    alt_text: str = ""
+    transcript: str = ""
+    source_label: str = ""
+    rubric: dict = Field(default_factory=dict)
+    completion_rule: str = "manual"
     asset: AssetOut | None = None
     external_url: str | None = None
     test_config: TestConfigOut | None = None
     gate_type: CourseGateType = CourseGateType.NONE
     completion_threshold_percent: int = 95
+    strict_media: bool = False
     max_media_violations: int = 3
     xp_reward: int = 10
     locked: bool = False
@@ -2769,6 +2955,8 @@ class CourseSectionOut(BaseModel):
     id: int
     chapter_id: int
     title: str
+    description: str = ""
+    estimated_minutes: int = 0
     position: int
     blocks: list[CourseBlockOut] = Field(default_factory=list)
 
@@ -2777,6 +2965,9 @@ class CourseChapterOut(BaseModel):
     id: int
     course_id: int
     title: str
+    description: str = ""
+    estimated_minutes: int = 0
+    learning_objectives: list[str] = Field(default_factory=list)
     position: int
     sections: list[CourseSectionOut] = Field(default_factory=list)
 
@@ -2784,6 +2975,10 @@ class CourseChapterOut(BaseModel):
 class CourseProgressOut(BaseModel):
     status: LearningProgressStatus = LearningProgressStatus.NOT_STARTED
     percent_complete: float = 0.0
+    enrollment_source: str = ""
+    assignment_id: int | None = None
+    deadline_at: dt.datetime | None = None
+    last_activity_at: dt.datetime | None = None
     started_at: dt.datetime | None = None
     completed_at: dt.datetime | None = None
 
@@ -2792,13 +2987,22 @@ class CourseOut(BaseModel):
     id: int
     title: str
     slug: str
+    subtitle: str = ""
     summary: str = ""
+    level: str = ""
+    language: str = "English"
+    instructor_name: str = ""
+    estimated_minutes: int = 0
+    skills: list[str] = Field(default_factory=list)
+    learning_objectives: list[str] = Field(default_factory=list)
     status: CourseStatus
     visibility: CourseVisibility
     cover_url: str | None = None
     xp_reward: int = 100
     completion_badge_enabled: bool = True
-    strict_media: bool = True
+    certificate_enabled: bool = False
+    badge_enabled: bool = True
+    strict_media: bool = False
     max_media_violations: int = 3
     chapter_count: int = 0
     section_count: int = 0
@@ -2810,50 +3014,81 @@ class CourseOut(BaseModel):
 
 class CourseCreateIn(BaseModel):
     title: str = Field(min_length=1, max_length=220)
+    subtitle: str = Field(default="", max_length=260)
     summary: str = Field(default="", max_length=4000)
+    level: str = Field(default="", max_length=80)
+    language: str = Field(default="English", max_length=80)
+    instructor_name: str = Field(default="", max_length=160)
+    estimated_minutes: int = Field(default=0, ge=0, le=100000)
+    skills: list[str] = Field(default_factory=list, max_length=40)
+    learning_objectives: list[str] = Field(default_factory=list, max_length=40)
     visibility: CourseVisibility = CourseVisibility.PRIVATE
     cover_url: str | None = Field(default=None, max_length=800)
     xp_reward: int = Field(default=100, ge=0, le=10000)
     completion_badge_enabled: bool = True
-    strict_media: bool = True
+    certificate_enabled: bool = False
+    badge_enabled: bool = True
+    strict_media: bool = False
     max_media_violations: int = Field(default=3, ge=0, le=20)
 
 
 class CourseUpdateIn(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=220)
+    subtitle: str | None = Field(default=None, max_length=260)
     summary: str | None = Field(default=None, max_length=4000)
+    level: str | None = Field(default=None, max_length=80)
+    language: str | None = Field(default=None, max_length=80)
+    instructor_name: str | None = Field(default=None, max_length=160)
+    estimated_minutes: int | None = Field(default=None, ge=0, le=100000)
+    skills: list[str] | None = Field(default=None, max_length=40)
+    learning_objectives: list[str] | None = Field(default=None, max_length=40)
     visibility: CourseVisibility | None = None
     status: CourseStatus | None = None
     cover_url: str | None = Field(default=None, max_length=800)
     xp_reward: int | None = Field(default=None, ge=0, le=10000)
     completion_badge_enabled: bool | None = None
+    certificate_enabled: bool | None = None
+    badge_enabled: bool | None = None
     strict_media: bool | None = None
     max_media_violations: int | None = Field(default=None, ge=0, le=20)
 
 
 class CourseChapterIn(BaseModel):
     title: str = Field(min_length=1, max_length=220)
+    description: str = Field(default="", max_length=4000)
+    estimated_minutes: int = Field(default=0, ge=0, le=100000)
+    learning_objectives: list[str] = Field(default_factory=list, max_length=40)
     position: int | None = Field(default=None, ge=1, le=1000)
 
 
 class CourseSectionIn(BaseModel):
     chapter_id: int | None = Field(default=None, ge=1)
     title: str = Field(min_length=1, max_length=220)
+    description: str = Field(default="", max_length=4000)
+    estimated_minutes: int = Field(default=0, ge=0, le=100000)
     position: int | None = Field(default=None, ge=1, le=1000)
 
 
 class CourseBlockIn(BaseModel):
     section_id: int | None = None
     title: str = Field(min_length=1, max_length=220)
+    description: str = Field(default="", max_length=4000)
     block_type: CourseBlockType = CourseBlockType.RICH_TEXT
     position: int | None = Field(default=None, ge=1, le=2000)
     required: bool = True
     content: dict = Field(default_factory=dict)
+    estimated_minutes: int = Field(default=0, ge=0, le=100000)
+    alt_text: str = Field(default="", max_length=1000)
+    transcript: str = Field(default="", max_length=20000)
+    source_label: str = Field(default="", max_length=220)
+    rubric: dict = Field(default_factory=dict)
+    completion_rule: str = Field(default="manual", max_length=40)
     asset_id: int | None = None
     external_url: str | None = Field(default=None, max_length=1000)
     test_config_id: int | None = None
     gate_type: CourseGateType = CourseGateType.NONE
     completion_threshold_percent: int = Field(default=95, ge=1, le=100)
+    strict_media: bool = False
     max_media_violations: int = Field(default=3, ge=0, le=20)
     xp_reward: int = Field(default=10, ge=0, le=5000)
 
@@ -2862,6 +3097,7 @@ class CourseBlockProgressIn(BaseModel):
     progress_percent: float = Field(default=0.0, ge=0, le=100)
     media_position_seconds: int = Field(default=0, ge=0)
     media_duration_seconds: int = Field(default=0, ge=0)
+    response_text: str | None = Field(default=None, max_length=20000)
     completed: bool = False
     violation_reason: str | None = Field(default=None, max_length=120)
 
@@ -2905,6 +3141,83 @@ class LearningLeaderboardOut(BaseModel):
     passed_assessments: int
 
 
+class CourseLaunchIn(BaseModel):
+    access_mode: CourseVisibility = CourseVisibility.PRIVATE
+    title: str | None = Field(default=None, max_length=220)
+    deadline_at: dt.datetime | None = None
+    user_ids: list[int] = Field(default_factory=list, max_length=500)
+    group_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class CourseReadinessItemOut(BaseModel):
+    key: str
+    label: str
+    ok: bool
+    detail: str = ""
+
+
+class CourseReadinessOut(BaseModel):
+    course_id: int
+    ready: bool
+    items: list[CourseReadinessItemOut]
+
+
+class CourseLearnerOut(BaseModel):
+    user_id: int
+    username: str
+    email: str
+    status: LearningProgressStatus
+    percent_complete: float
+    enrollment_source: str = ""
+    deadline_at: dt.datetime | None = None
+    started_at: dt.datetime | None = None
+    completed_at: dt.datetime | None = None
+    last_activity_at: dt.datetime | None = None
+    overdue: bool = False
+
+
+class CourseAnalyticsOut(BaseModel):
+    course_id: int
+    enrolled: int
+    not_started: int
+    in_progress: int
+    completed: int
+    average_progress: float
+    overdue: int
+    assessment_pass_rate: float
+    stuck_blocks: list[dict] = Field(default_factory=list)
+    item_engagement: list[dict] = Field(default_factory=list)
+
+
+class CourseActivityOut(BaseModel):
+    id: int
+    user_id: int
+    username: str
+    event_type: str
+    xp: int
+    block_id: int | None = None
+    test_config_id: int | None = None
+    attempt_id: int | None = None
+    metadata: dict = Field(default_factory=dict)
+    created_at: dt.datetime
+
+
+class CourseAuthoringSuggestionIn(BaseModel):
+    title: str = Field(default="", max_length=220)
+    audience: str = Field(default="", max_length=500)
+    goal: str = Field(default="", max_length=1000)
+    level: str = Field(default="", max_length=80)
+    duration_minutes: int = Field(default=120, ge=15, le=100000)
+    skills: list[str] = Field(default_factory=list, max_length=20)
+
+
+class CourseAuthoringSuggestionOut(BaseModel):
+    provider: str = "manual_template"
+    course: dict = Field(default_factory=dict)
+    modules: list[dict] = Field(default_factory=list)
+    assessments: list[dict] = Field(default_factory=list)
+
+
 def serialize_user(user: User) -> UserOut:
     return UserOut(
         id=user.id,
@@ -2931,21 +3244,29 @@ def serialize_user(user: User) -> UserOut:
         public_profile_warning_color=getattr(user, "public_profile_warning_color", None),
         public_profile_banner_overlay_color=getattr(user, "public_profile_banner_overlay_color", None),
         public_profile_panel_opacity=int(getattr(user, "public_profile_panel_opacity", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]),
+        public_profile_block_opacity=int(getattr(user, "public_profile_block_opacity", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_block_opacity"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_block_opacity"]),
         public_profile_background_dim=int(getattr(user, "public_profile_background_dim", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_dim"]),
         public_profile_background_blur=int(getattr(user, "public_profile_background_blur", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_background_blur"]) or 0),
         public_profile_banner_height=int(getattr(user, "public_profile_banner_height", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]),
+        public_profile_banner_opacity=int(getattr(user, "public_profile_banner_opacity", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_opacity"]) or 0),
+        public_profile_banner_depth=int(getattr(user, "public_profile_banner_depth", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_depth"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_depth"]),
         public_profile_card_radius=int(getattr(user, "public_profile_card_radius", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_card_radius"]),
         public_profile_content_width=int(getattr(user, "public_profile_content_width", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_content_width"]),
         public_profile_section_gap=int(getattr(user, "public_profile_section_gap", PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_section_gap"]),
         public_profile_avatar_shape=getattr(user, "public_profile_avatar_shape", PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE) or PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE,
         public_profile_animation_style=getattr(user, "public_profile_animation_style", PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE) or PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE,
         public_profile_section_order=sanitize_public_section_order(getattr(user, "public_profile_section_order", PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)),
+        public_profile_section_layout=sanitize_public_section_layout(getattr(user, "public_profile_section_layout", PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT)),
         public_profile_show_avatar=bool(getattr(user, "public_profile_show_avatar", True)),
         public_profile_show_banner=bool(getattr(user, "public_profile_show_banner", True)),
         public_profile_show_bio=bool(getattr(user, "public_profile_show_bio", True)),
         public_profile_show_stats=bool(getattr(user, "public_profile_show_stats", True)),
+        public_profile_show_score=public_profile_score_flag(user, "public_profile_show_score"),
+        public_profile_show_outcomes=public_profile_score_flag(user, "public_profile_show_outcomes"),
+        public_profile_show_totals=public_profile_score_flag(user, "public_profile_show_totals"),
         public_profile_show_topics=bool(getattr(user, "public_profile_show_topics", True)),
         public_profile_show_recent=bool(getattr(user, "public_profile_show_recent", True)),
+        public_profile_recent_attempts_limit=public_profile_recent_limit(user),
         public_profile_show_weekly=bool(getattr(user, "public_profile_show_weekly", True)),
         public_profile_show_email=bool(getattr(user, "public_profile_show_email", False)),
         public_profile_show_role=bool(getattr(user, "public_profile_show_role", True)),
@@ -2956,6 +3277,20 @@ def public_profile_number(user: User, field: str) -> int:
     default = PUBLIC_PROFILE_NUMERIC_DEFAULTS[field]
     value = getattr(user, field, default)
     return int(default if value is None else value)
+
+
+def public_profile_score_flag(user: User, field: str) -> bool:
+    legacy_visible = bool(getattr(user, "public_profile_show_stats", True))
+    return bool(getattr(user, field, legacy_visible))
+
+
+def public_profile_recent_limit(user: User) -> int:
+    value = getattr(user, "public_profile_recent_attempts_limit", PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT)
+    try:
+        clean = int(value)
+    except (TypeError, ValueError):
+        clean = PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT
+    return max(1, min(PUBLIC_PROFILE_RECENT_ATTEMPTS_MAX, clean))
 
 
 def serialize_account_settings(user: User) -> AccountSettingsOut:
@@ -2978,35 +3313,53 @@ def serialize_account_settings(user: User) -> AccountSettingsOut:
         public_profile_warning_color=getattr(user, "public_profile_warning_color", None),
         public_profile_banner_overlay_color=getattr(user, "public_profile_banner_overlay_color", None),
         public_profile_panel_opacity=public_profile_number(user, "public_profile_panel_opacity"),
+        public_profile_block_opacity=public_profile_number(user, "public_profile_block_opacity"),
         public_profile_background_dim=public_profile_number(user, "public_profile_background_dim"),
         public_profile_background_blur=public_profile_number(user, "public_profile_background_blur"),
         public_profile_banner_height=public_profile_number(user, "public_profile_banner_height"),
+        public_profile_banner_opacity=public_profile_number(user, "public_profile_banner_opacity"),
+        public_profile_banner_depth=public_profile_number(user, "public_profile_banner_depth"),
         public_profile_card_radius=public_profile_number(user, "public_profile_card_radius"),
         public_profile_content_width=public_profile_number(user, "public_profile_content_width"),
         public_profile_section_gap=public_profile_number(user, "public_profile_section_gap"),
         public_profile_avatar_shape=getattr(user, "public_profile_avatar_shape", PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE) or PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE,
         public_profile_animation_style=getattr(user, "public_profile_animation_style", PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE) or PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE,
         public_profile_section_order=sanitize_public_section_order(getattr(user, "public_profile_section_order", PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)),
+        public_profile_section_layout=sanitize_public_section_layout(getattr(user, "public_profile_section_layout", PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT)),
         public_profile_show_avatar=bool(getattr(user, "public_profile_show_avatar", True)),
         public_profile_show_banner=bool(getattr(user, "public_profile_show_banner", True)),
         public_profile_show_bio=bool(getattr(user, "public_profile_show_bio", True)),
         public_profile_show_stats=bool(user.public_profile_show_stats),
+        public_profile_show_score=public_profile_score_flag(user, "public_profile_show_score"),
+        public_profile_show_outcomes=public_profile_score_flag(user, "public_profile_show_outcomes"),
+        public_profile_show_totals=public_profile_score_flag(user, "public_profile_show_totals"),
         public_profile_show_topics=bool(user.public_profile_show_topics),
         public_profile_show_recent=bool(user.public_profile_show_recent),
+        public_profile_recent_attempts_limit=public_profile_recent_limit(user),
         public_profile_show_weekly=bool(user.public_profile_show_weekly),
         public_profile_show_email=bool(user.public_profile_show_email),
         public_profile_show_role=bool(user.public_profile_show_role),
     )
 
 
-def profile_attempt_totals(db: Session, user: User) -> tuple[int, int, int, float]:
+def attempt_is_abandoned(attempt: Attempt) -> bool:
+    return attempt.status == AttemptStatus.ABANDONED.value
+
+
+def profile_attempt_totals(db: Session, user: User) -> tuple[int, int, int, int, int, float]:
     attempts = db.scalars(select(Attempt).where(Attempt.user_id == user.id)).all()
     finalized_attempts = [item for item in attempts if item.status != AttemptStatus.IN_PROGRESS.value]
     tests_done = len(finalized_attempts)
-    passed_tests = len([item for item in finalized_attempts if item.passed])
-    failed_tests = tests_done - passed_tests
+    passed_tests = len([item for item in finalized_attempts if item.passed and not item.disqualified and not attempt_is_abandoned(item)])
+    disqualified_tests = len([item for item in finalized_attempts if item.disqualified])
+    abandoned_tests = len([item for item in finalized_attempts if attempt_is_abandoned(item)])
+    failed_tests = len([
+        item
+        for item in finalized_attempts
+        if not item.passed and not item.disqualified and not attempt_is_abandoned(item)
+    ])
     success_rate = (passed_tests / tests_done * 100) if tests_done else 0.0
-    return tests_done, passed_tests, failed_tests, round(success_rate, 2)
+    return tests_done, passed_tests, failed_tests, disqualified_tests, abandoned_tests, round(success_rate, 2)
 
 
 def public_profile_metrics(db: Session, user: User) -> dict:
@@ -3020,7 +3373,7 @@ def public_profile_metrics(db: Session, user: User) -> dict:
     for attempt in attempts:
         config = attempt.test_config
         ended_at = attempt.ended_at or attempt.started_at
-        score_percent = 0.0 if attempt.disqualified else round((int(attempt.score or 0) / question_max_score(attempt)) * 100, 2)
+        score_percent = 0.0 if attempt.disqualified or attempt_is_abandoned(attempt) else round((int(attempt.score or 0) / question_max_score(attempt)) * 100, 2)
         topic_name = (config.topic_name if config else None) or "General"
         level_name = (config.level_name if config else None) or "Assessment"
         scored_attempts.append({
@@ -3037,6 +3390,7 @@ def public_profile_metrics(db: Session, user: User) -> dict:
                 "passed": 0,
                 "failed": 0,
                 "disqualified": 0,
+                "abandoned": 0,
                 "score_total": 0.0,
                 "best_score_percent": 0.0,
                 "latest_score_percent": 0.0,
@@ -3046,7 +3400,9 @@ def public_profile_metrics(db: Session, user: User) -> dict:
         item["attempts"] += 1
         item["score_total"] += score_percent
         item["best_score_percent"] = max(float(item["best_score_percent"]), score_percent)
-        if attempt.disqualified:
+        if attempt_is_abandoned(attempt):
+            item["abandoned"] += 1
+        elif attempt.disqualified:
             item["disqualified"] += 1
         elif attempt.passed:
             item["passed"] += 1
@@ -3065,6 +3421,7 @@ def public_profile_metrics(db: Session, user: User) -> dict:
             passed=item["passed"],
             failed=item["failed"],
             disqualified=item["disqualified"],
+            abandoned=item["abandoned"],
             avg_score_percent=round(float(item["score_total"]) / attempts_count, 2),
             best_score_percent=round(float(item["best_score_percent"]), 2),
             latest_score_percent=round(float(item["latest_score_percent"]), 2),
@@ -3077,11 +3434,12 @@ def public_profile_metrics(db: Session, user: User) -> dict:
             topic_name=item["topic_name"],
             level_name=item["level_name"],
             success_percent=item["score_percent"],
-            passed=bool(item["attempt"].passed and not item["attempt"].disqualified),
+            passed=bool(item["attempt"].passed and not item["attempt"].disqualified and not attempt_is_abandoned(item["attempt"])),
             disqualified=bool(item["attempt"].disqualified),
+            abandoned=attempt_is_abandoned(item["attempt"]),
             ended_at=item["ended_at"],
         )
-        for item in sorted(scored_attempts, key=lambda entry: (entry["ended_at"] or dt.datetime.min, entry["attempt"].id), reverse=True)[:8]
+        for item in sorted(scored_attempts, key=lambda entry: (entry["ended_at"] or dt.datetime.min, entry["attempt"].id), reverse=True)[:PUBLIC_PROFILE_RECENT_ATTEMPTS_MAX]
     ]
 
     today = dt.datetime.utcnow().date()
@@ -3095,6 +3453,7 @@ def public_profile_metrics(db: Session, user: User) -> dict:
             "passed": 0,
             "failed": 0,
             "disqualified": 0,
+            "abandoned": 0,
             "score_total": 0.0,
         }
     for item in scored_attempts:
@@ -3107,7 +3466,9 @@ def public_profile_metrics(db: Session, user: User) -> dict:
         attempt = item["attempt"]
         bucket["attempts"] += 1
         bucket["score_total"] += float(item["score_percent"])
-        if attempt.disqualified:
+        if attempt_is_abandoned(attempt):
+            bucket["abandoned"] += 1
+        elif attempt.disqualified:
             bucket["disqualified"] += 1
         elif attempt.passed:
             bucket["passed"] += 1
@@ -3120,6 +3481,7 @@ def public_profile_metrics(db: Session, user: User) -> dict:
             passed=bucket["passed"],
             failed=bucket["failed"],
             disqualified=bucket["disqualified"],
+            abandoned=bucket["abandoned"],
             avg_score_percent=round(bucket["score_total"] / bucket["attempts"], 2) if bucket["attempts"] else 0.0,
         )
         for bucket in weekly_buckets.values()
@@ -3128,6 +3490,7 @@ def public_profile_metrics(db: Session, user: User) -> dict:
     scores = [float(item["score_percent"]) for item in scored_attempts]
     return {
         "disqualified_tests": len([item for item in attempts if item.disqualified]),
+        "abandoned_tests": len([item for item in attempts if attempt_is_abandoned(item)]),
         "average_score_percent": round(sum(scores) / len(scores), 2) if scores else 0.0,
         "best_score_percent": round(max(scores), 2) if scores else 0.0,
         "topic_stats": topic_stats,
@@ -3332,6 +3695,38 @@ def award_learning_xp(
     )
 
 
+def issue_course_completion_awards(db: Session, course: Course, user: User, progress: CourseProgress) -> None:
+    existing_types = {
+        row.award_type
+        for row in db.scalars(select(Award).where(Award.user_id == user.id, Award.course_id == course.id)).all()
+    }
+    title = course.title
+    now = dt.datetime.utcnow()
+    if bool(getattr(course, "certificate_enabled", False)) and AwardType.CERTIFICATE.value not in existing_types:
+        db.add(
+            Award(
+                user_id=user.id,
+                course_id=course.id,
+                award_type=AwardType.CERTIFICATE.value,
+                title=f"Certificate: {title}",
+                public_visible=bool(user.show_public_awards),
+            )
+        )
+        progress.certificate_awarded_at = progress.certificate_awarded_at or now
+    if bool(getattr(course, "badge_enabled", True)) and AwardType.BADGE.value not in existing_types:
+        db.add(
+            Award(
+                user_id=user.id,
+                course_id=course.id,
+                award_type=AwardType.BADGE.value,
+                title=f"Badge: {title}",
+                public_visible=bool(user.show_public_awards),
+                asset_svg=default_badge_svg(title, 100),
+            )
+        )
+        progress.badge_awarded_at = progress.badge_awarded_at or now
+
+
 def course_block_is_locked(db: Session, course: Course, block: CourseBlock, user: User) -> bool:
     progress = get_course_progress(db, course, user)
     if block.gate_type == CourseGateType.AFTER_COMPLETION.value:
@@ -3373,6 +3768,7 @@ def refresh_course_completion(db: Session, course: Course, user: User) -> Course
                 course_id=course.id,
             )
             progress.xp_awarded = True
+        issue_course_completion_awards(db, course, user, progress)
     else:
         progress.status = LearningProgressStatus.IN_PROGRESS.value
     return progress
@@ -3384,6 +3780,10 @@ def serialize_course_progress(progress: CourseProgress | None) -> CourseProgress
     return CourseProgressOut(
         status=LearningProgressStatus(progress.status),
         percent_complete=round(float(progress.percent_complete or 0.0), 2),
+        enrollment_source=str(getattr(progress, "enrollment_source", "") or ""),
+        assignment_id=getattr(progress, "assignment_id", None),
+        deadline_at=getattr(progress, "deadline_at", None),
+        last_activity_at=getattr(progress, "last_activity_at", None),
         started_at=progress.started_at,
         completed_at=progress.completed_at,
     )
@@ -3397,6 +3797,7 @@ def serialize_block_progress(progress: CourseBlockProgress | None) -> CourseBloc
         progress_percent=round(float(progress.progress_percent or 0.0), 2),
         media_position_seconds=int(progress.media_position_seconds or 0),
         media_duration_seconds=int(progress.media_duration_seconds or 0),
+        response_text=progress.response_text or "",
         violations=int(progress.violations or 0),
         completed_at=progress.completed_at,
         attempt_id=progress.attempt_id,
@@ -3427,15 +3828,23 @@ def serialize_course(
                             id=block.id,
                             section_id=section.id,
                             title=block.title,
+                            description=str(getattr(block, "description", "") or ""),
                             block_type=CourseBlockType(block.block_type),
                             position=max(int(block.position or 1), 1),
                             required=bool(block.required),
                             content=parse_json_object(block.content_json),
+                            estimated_minutes=max(int(getattr(block, "estimated_minutes", 0) or 0), 0),
+                            alt_text=str(getattr(block, "alt_text", "") or ""),
+                            transcript=str(getattr(block, "transcript", "") or ""),
+                            source_label=str(getattr(block, "source_label", "") or ""),
+                            rubric=parse_json_object(getattr(block, "rubric_json", "{}")),
+                            completion_rule=str(getattr(block, "completion_rule", "") or "manual"),
                             asset=serialize_asset(block.asset),
                             external_url=block.external_url,
                             test_config=serialize_test_config(block.test_config) if block.test_config else None,
                             gate_type=CourseGateType(block.gate_type),
                             completion_threshold_percent=max(min(int(block.completion_threshold_percent or 95), 100), 1),
+                            strict_media=bool(getattr(block, "strict_media", False)),
                             max_media_violations=max(int(block.max_media_violations or 0), 0),
                             xp_reward=max(int(block.xp_reward or 0), 0),
                             locked=locked,
@@ -3447,6 +3856,8 @@ def serialize_course(
                         id=section.id,
                         chapter_id=chapter.id,
                         title=section.title,
+                        description=str(getattr(section, "description", "") or ""),
+                        estimated_minutes=max(int(getattr(section, "estimated_minutes", 0) or 0), 0),
                         position=max(int(section.position or 1), 1),
                         blocks=blocks_out,
                     )
@@ -3456,6 +3867,11 @@ def serialize_course(
                     id=chapter.id,
                     course_id=course.id,
                     title=chapter.title,
+                    description=str(getattr(chapter, "description", "") or ""),
+                    estimated_minutes=max(int(getattr(chapter, "estimated_minutes", 0) or 0), 0),
+                    learning_objectives=[
+                        str(item) for item in parse_json_list(getattr(chapter, "learning_objectives_json", "[]")) if str(item).strip()
+                    ],
                     position=max(int(chapter.position or 1), 1),
                     sections=sections_out,
                 )
@@ -3464,12 +3880,23 @@ def serialize_course(
         id=course.id,
         title=course.title,
         slug=course.slug,
+        subtitle=str(getattr(course, "subtitle", "") or ""),
         summary=course.summary or "",
+        level=str(getattr(course, "level", "") or ""),
+        language=str(getattr(course, "language", "") or "English"),
+        instructor_name=str(getattr(course, "instructor_name", "") or ""),
+        estimated_minutes=max(int(getattr(course, "estimated_minutes", 0) or 0), 0),
+        skills=[str(item) for item in parse_json_list(getattr(course, "skills_json", "[]")) if str(item).strip()],
+        learning_objectives=[
+            str(item) for item in parse_json_list(getattr(course, "learning_objectives_json", "[]")) if str(item).strip()
+        ],
         status=CourseStatus(course.status),
         visibility=CourseVisibility(course.visibility),
         cover_url=course.cover_url or asset_url(db.get(Asset, course.cover_asset_id)) if course.cover_asset_id else course.cover_url,
         xp_reward=max(int(course.xp_reward or 0), 0),
         completion_badge_enabled=bool(course.completion_badge_enabled),
+        certificate_enabled=bool(getattr(course, "certificate_enabled", False)),
+        badge_enabled=bool(getattr(course, "badge_enabled", True)),
         strict_media=bool(course.strict_media),
         max_media_violations=max(int(course.max_media_violations or 0), 0),
         chapter_count=len(course.chapters),
@@ -3493,8 +3920,14 @@ def build_user_admin_stats(db: Session, user: User) -> UserAdminStatsOut:
     attempts = db.scalars(select(Attempt).where(Attempt.user_id == user.id).order_by(Attempt.id.desc())).all()
     finalized_attempts = [item for item in attempts if item.status != AttemptStatus.IN_PROGRESS.value]
     tests_done = len(finalized_attempts)
-    passed_tests = len([item for item in finalized_attempts if item.passed])
-    failed_tests = tests_done - passed_tests
+    passed_tests = len([item for item in finalized_attempts if item.passed and not item.disqualified and not attempt_is_abandoned(item)])
+    disqualified_tests = len([item for item in finalized_attempts if item.disqualified])
+    abandoned_tests = len([item for item in finalized_attempts if attempt_is_abandoned(item)])
+    failed_tests = len([
+        item
+        for item in finalized_attempts
+        if not item.passed and not item.disqualified and not attempt_is_abandoned(item)
+    ])
     success_rate = (passed_tests / tests_done * 100) if tests_done else 0.0
 
     config_ids = {item.test_config_id for item in attempts}
@@ -3507,7 +3940,7 @@ def build_user_admin_stats(db: Session, user: User) -> UserAdminStatsOut:
     for item in attempts:
         config = config_map.get(item.test_config_id)
         max_score = question_max_score(item)
-        success_percent = (item.score / max_score * 100) if max_score else 0.0
+        success_percent = 0.0 if item.disqualified or attempt_is_abandoned(item) else ((item.score / max_score * 100) if max_score else 0.0)
         attempt_rows.append(
             AttemptAdminOut(
                 id=item.id,
@@ -3519,6 +3952,7 @@ def build_user_admin_stats(db: Session, user: User) -> UserAdminStatsOut:
                 cheat_violations=int(item.cheat_violations or 0),
                 passed=item.passed,
                 disqualified=bool(item.disqualified),
+                abandoned=attempt_is_abandoned(item),
                 started_at=item.started_at,
                 ended_at=item.ended_at,
                 topic_name=config.topic_name if config else "Unknown",
@@ -3531,6 +3965,8 @@ def build_user_admin_stats(db: Session, user: User) -> UserAdminStatsOut:
         tests_done=tests_done,
         passed_tests=passed_tests,
         failed_tests=failed_tests,
+        disqualified_tests=disqualified_tests,
+        abandoned_tests=abandoned_tests,
         success_rate_percent=round(success_rate, 2),
         attempts=attempt_rows,
     )
@@ -3589,6 +4025,204 @@ def current_user_learning_assignments(db: Session, user: User) -> list[LearningA
             continue
         output.append(serialize_learning_assignment(db, assignment, user=user))
     return output
+
+
+def course_readiness_items(db: Session, course: Course) -> list[CourseReadinessItemOut]:
+    blocks = course_ordered_blocks(course)
+    required_blocks = [block for block in blocks if block.required]
+    items = [
+        CourseReadinessItemOut(
+            key="metadata",
+            label="Course overview is ready",
+            ok=bool(course.title.strip() and (course.summary or course.subtitle or course.learning_objectives_json != "[]")),
+            detail="Add a subtitle, summary, skills, or objectives for the learner course page.",
+        ),
+        CourseReadinessItemOut(
+            key="content",
+            label="Course has learning content",
+            ok=bool(blocks),
+            detail="Add at least one course item.",
+        ),
+        CourseReadinessItemOut(
+            key="required",
+            label="Required path is defined",
+            ok=bool(required_blocks),
+            detail="Mark at least one item as required so completion is meaningful.",
+        ),
+    ]
+    empty_required = [
+        block.title
+        for block in required_blocks
+        if block.block_type == CourseBlockType.RICH_TEXT.value and not parse_json_object(block.content_json).get("html")
+    ]
+    items.append(
+        CourseReadinessItemOut(
+            key="empty_required",
+            label="Required lessons have content",
+            ok=not empty_required,
+            detail=", ".join(empty_required[:4]) if empty_required else "",
+        )
+    )
+    media_missing = [
+        block.title
+        for block in blocks
+        if block.block_type in {CourseBlockType.IMAGE.value, CourseBlockType.VIDEO.value, CourseBlockType.FILE.value}
+        and not block.asset_id
+        and not block.external_url
+    ]
+    items.append(
+        CourseReadinessItemOut(
+            key="media",
+            label="Media and files have sources",
+            ok=not media_missing,
+            detail=", ".join(media_missing[:4]) if media_missing else "",
+        )
+    )
+    image_alt_missing = [
+        block.title
+        for block in blocks
+        if block.block_type == CourseBlockType.IMAGE.value and not str(getattr(block, "alt_text", "") or "").strip()
+    ]
+    items.append(
+        CourseReadinessItemOut(
+            key="image_alt",
+            label="Images have alt text",
+            ok=not image_alt_missing,
+            detail=", ".join(image_alt_missing[:4]) if image_alt_missing else "",
+        )
+    )
+    unpublished_assessments = []
+    for block in blocks:
+        if block.block_type != CourseBlockType.ASSESSMENT.value:
+            continue
+        config = db.get(TestConfig, block.test_config_id or 0)
+        if config is None or config.published_version_id is None:
+            unpublished_assessments.append(block.title)
+    items.append(
+        CourseReadinessItemOut(
+            key="assessments",
+            label="Assessment items are published",
+            ok=not unpublished_assessments,
+            detail=", ".join(unpublished_assessments[:4]) if unpublished_assessments else "",
+        )
+    )
+    external_missing = [
+        block.title
+        for block in blocks
+        if block.block_type in {CourseBlockType.LINK.value, CourseBlockType.EXTERNAL_TOOL.value} and not block.external_url
+    ]
+    items.append(
+        CourseReadinessItemOut(
+            key="links",
+            label="Links and external tools have URLs",
+            ok=not external_missing,
+            detail=", ".join(external_missing[:4]) if external_missing else "",
+        )
+    )
+    return items
+
+
+def course_readiness(db: Session, course: Course) -> CourseReadinessOut:
+    items = course_readiness_items(db, course)
+    return CourseReadinessOut(course_id=course.id, ready=all(item.ok for item in items), items=items)
+
+
+def assigned_user_ids_for_course(db: Session, course_id: int) -> set[int]:
+    user_ids: set[int] = set()
+    assignments = db.scalars(
+        select(LearningAssignment).where(
+            LearningAssignment.target_type == LearningAssignmentTargetType.COURSE.value,
+            LearningAssignment.course_id == course_id,
+            LearningAssignment.is_active.is_(True),
+        )
+    ).all()
+    for assignment in assignments:
+        user_ids.update(user_ids_for_learning_assignment(db, assignment))
+    return user_ids
+
+
+def course_learner_rows(db: Session, course: Course) -> list[CourseLearnerOut]:
+    progress_rows = db.scalars(select(CourseProgress).where(CourseProgress.course_id == course.id)).all()
+    user_ids = {row.user_id for row in progress_rows}
+    user_ids.update(assigned_user_ids_for_course(db, course.id))
+    if not user_ids:
+        return []
+    users = db.scalars(select(User).where(User.id.in_(user_ids))).all()
+    user_map = {user.id: user for user in users}
+    progress_map = {row.user_id: row for row in progress_rows}
+    now = dt.datetime.utcnow()
+    rows: list[CourseLearnerOut] = []
+    for user_id in sorted(user_ids):
+        user = user_map.get(user_id)
+        if user is None:
+            continue
+        progress = progress_map.get(user_id)
+        status_value = progress.status if progress else LearningProgressStatus.NOT_STARTED.value
+        deadline_at = getattr(progress, "deadline_at", None) if progress else None
+        overdue = bool(deadline_at and deadline_at < now and status_value != LearningProgressStatus.COMPLETED.value)
+        rows.append(
+            CourseLearnerOut(
+                user_id=user.id,
+                username=user.username,
+                email=user.email,
+                status=LearningProgressStatus(status_value),
+                percent_complete=round(float(progress.percent_complete or 0.0), 2) if progress else 0.0,
+                enrollment_source=str(getattr(progress, "enrollment_source", "") or ("assignment" if user_id in assigned_user_ids_for_course(db, course.id) else "")),
+                deadline_at=deadline_at,
+                started_at=progress.started_at if progress else None,
+                completed_at=progress.completed_at if progress else None,
+                last_activity_at=getattr(progress, "last_activity_at", None) if progress else None,
+                overdue=overdue,
+            )
+        )
+    return rows
+
+
+def course_analytics(db: Session, course: Course) -> CourseAnalyticsOut:
+    learners = course_learner_rows(db, course)
+    progress_rows = db.scalars(select(CourseProgress).where(CourseProgress.course_id == course.id)).all()
+    block_progress_rows = db.scalars(select(CourseBlockProgress).where(CourseBlockProgress.course_id == course.id)).all()
+    blocks = {block.id: block for block in course_ordered_blocks(course)}
+    attempts = []
+    attempt_ids = {row.attempt_id for row in block_progress_rows if row.attempt_id}
+    if attempt_ids:
+        attempts = db.scalars(select(Attempt).where(Attempt.id.in_(attempt_ids))).all()
+    completed_attempts = [attempt for attempt in attempts if attempt.status != AttemptStatus.IN_PROGRESS.value]
+    passed_attempts = [attempt for attempt in completed_attempts if attempt.passed and not attempt.disqualified]
+    item_engagement = []
+    for block_id, block in blocks.items():
+        rows = [row for row in block_progress_rows if row.block_id == block_id]
+        item_engagement.append(
+            {
+                "block_id": block_id,
+                "title": block.title,
+                "type": block.block_type,
+                "started": len(rows),
+                "completed": len([row for row in rows if row.status == LearningProgressStatus.COMPLETED.value]),
+            }
+        )
+    stuck_blocks = sorted(
+        [item for item in item_engagement if item["started"] and item["completed"] < item["started"]],
+        key=lambda item: (item["started"] - item["completed"], item["started"]),
+        reverse=True,
+    )[:8]
+    enrolled = len(learners)
+    completed = len([row for row in progress_rows if row.status == LearningProgressStatus.COMPLETED.value])
+    in_progress = len([row for row in progress_rows if row.status == LearningProgressStatus.IN_PROGRESS.value])
+    not_started = max(enrolled - len(progress_rows), 0)
+    average_progress = round(sum(float(row.percent_complete or 0.0) for row in progress_rows) / len(progress_rows), 2) if progress_rows else 0.0
+    return CourseAnalyticsOut(
+        course_id=course.id,
+        enrolled=enrolled,
+        not_started=not_started,
+        in_progress=in_progress,
+        completed=completed,
+        average_progress=average_progress,
+        overdue=len([row for row in learners if row.overdue]),
+        assessment_pass_rate=round((len(passed_attempts) / len(completed_attempts) * 100), 2) if completed_attempts else 0.0,
+        stuck_blocks=stuck_blocks,
+        item_engagement=item_engagement,
+    )
 
 
 def learning_leaderboard(db: Session, limit: int = 25) -> list[LearningLeaderboardOut]:
@@ -3698,7 +4332,7 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
         if user is None or config is None:
             continue
         total = question_max_score(attempt)
-        success_percent = (attempt.score / total) * 100
+        success_percent = 0.0 if attempt.disqualified or attempt_is_abandoned(attempt) else (attempt.score / total) * 100
         recent_results.append(
             SocialResultOut(
                 attempt_id=attempt.id,
@@ -3711,8 +4345,9 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
                 score=attempt.score,
                 total_questions=attempt.total_questions,
                 max_score=total,
-                passed=attempt.passed,
+                passed=bool(attempt.passed and not attempt.disqualified and not attempt_is_abandoned(attempt)),
                 disqualified=bool(attempt.disqualified),
+                abandoned=attempt_is_abandoned(attempt),
                 success_percent=round(success_percent, 2),
                 ended_at=attempt.ended_at,
             )
@@ -3757,7 +4392,9 @@ def build_social_dashboard(db: Session, current_user: User) -> SocialDashboardOu
                 .where(
                     Attempt.user_id.in_(active_user_ids),
                     Attempt.status != AttemptStatus.IN_PROGRESS.value,
+                    Attempt.status != AttemptStatus.ABANDONED.value,
                     Attempt.passed.is_(True),
+                    Attempt.disqualified.is_(False),
                 )
                 .group_by(Attempt.user_id)
             ).all()
@@ -3879,12 +4516,18 @@ def ensure_schema_columns() -> None:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_banner_overlay_color VARCHAR(20)"))
         if "public_profile_panel_opacity" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_panel_opacity INTEGER NOT NULL DEFAULT 94"))
+        if "public_profile_block_opacity" not in user_columns:
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN public_profile_block_opacity INTEGER NOT NULL DEFAULT {PUBLIC_PROFILE_NUMERIC_DEFAULTS['public_profile_block_opacity']}"))
         if "public_profile_background_dim" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_background_dim INTEGER NOT NULL DEFAULT 60"))
         if "public_profile_background_blur" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_background_blur INTEGER NOT NULL DEFAULT 0"))
         if "public_profile_banner_height" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_banner_height INTEGER NOT NULL DEFAULT 160"))
+        if "public_profile_banner_opacity" not in user_columns:
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN public_profile_banner_opacity INTEGER NOT NULL DEFAULT {PUBLIC_PROFILE_NUMERIC_DEFAULTS['public_profile_banner_opacity']}"))
+        if "public_profile_banner_depth" not in user_columns:
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN public_profile_banner_depth INTEGER NOT NULL DEFAULT {PUBLIC_PROFILE_NUMERIC_DEFAULTS['public_profile_banner_depth']}"))
         if "public_profile_card_radius" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_card_radius INTEGER NOT NULL DEFAULT 8"))
         if "public_profile_content_width" not in user_columns:
@@ -3896,7 +4539,10 @@ def ensure_schema_columns() -> None:
         if "public_profile_animation_style" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_animation_style VARCHAR(20) NOT NULL DEFAULT 'none'"))
         if "public_profile_section_order" not in user_columns:
-            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_section_order VARCHAR(240) NOT NULL DEFAULT 'stats,topics,weekly,recent,achievements'"))
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN public_profile_section_order VARCHAR(240) NOT NULL DEFAULT '{PUBLIC_PROFILE_DEFAULT_SECTION_ORDER}'"))
+        if "public_profile_section_layout" not in user_columns:
+            default_section_layout = PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT.replace("'", "''")
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN public_profile_section_layout TEXT NOT NULL DEFAULT '{default_section_layout}'"))
         if "public_profile_show_avatar" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_avatar BOOLEAN NOT NULL DEFAULT TRUE"))
         if "public_profile_show_banner" not in user_columns:
@@ -3905,10 +4551,24 @@ def ensure_schema_columns() -> None:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_bio BOOLEAN NOT NULL DEFAULT TRUE"))
         if "public_profile_show_stats" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_stats BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_show_score" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_score BOOLEAN NOT NULL DEFAULT TRUE"))
+            if "public_profile_show_stats" in user_columns:
+                connection.execute(text("UPDATE users SET public_profile_show_score = public_profile_show_stats"))
+        if "public_profile_show_outcomes" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_outcomes BOOLEAN NOT NULL DEFAULT TRUE"))
+            if "public_profile_show_stats" in user_columns:
+                connection.execute(text("UPDATE users SET public_profile_show_outcomes = public_profile_show_stats"))
+        if "public_profile_show_totals" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_totals BOOLEAN NOT NULL DEFAULT TRUE"))
+            if "public_profile_show_stats" in user_columns:
+                connection.execute(text("UPDATE users SET public_profile_show_totals = public_profile_show_stats"))
         if "public_profile_show_topics" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_topics BOOLEAN NOT NULL DEFAULT TRUE"))
         if "public_profile_show_recent" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_recent BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "public_profile_recent_attempts_limit" not in user_columns:
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN public_profile_recent_attempts_limit INTEGER NOT NULL DEFAULT {PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT}"))
         if "public_profile_show_weekly" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN public_profile_show_weekly BOOLEAN NOT NULL DEFAULT TRUE"))
         if "public_profile_show_email" not in user_columns:
@@ -3981,6 +4641,72 @@ def ensure_schema_columns() -> None:
             version_columns = {column["name"] for column in inspector.get_columns("test_versions")}
             if "assessment_visibility" not in version_columns:
                 connection.execute(text("ALTER TABLE test_versions ADD COLUMN assessment_visibility VARCHAR(30) NOT NULL DEFAULT 'public'"))
+        if "courses" in table_names:
+            course_columns = {column["name"] for column in inspector.get_columns("courses")}
+            for column_name, ddl in {
+                "subtitle": "VARCHAR(260) NOT NULL DEFAULT ''",
+                "level": "VARCHAR(80) NOT NULL DEFAULT ''",
+                "language": "VARCHAR(80) NOT NULL DEFAULT 'English'",
+                "instructor_name": "VARCHAR(160) NOT NULL DEFAULT ''",
+                "estimated_minutes": "INTEGER NOT NULL DEFAULT 0",
+                "skills_json": "TEXT NOT NULL DEFAULT '[]'",
+                "learning_objectives_json": "TEXT NOT NULL DEFAULT '[]'",
+                "certificate_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "badge_enabled": "BOOLEAN NOT NULL DEFAULT TRUE",
+            }.items():
+                if column_name not in course_columns:
+                    connection.execute(text(f"ALTER TABLE courses ADD COLUMN {column_name} {ddl}"))
+        if "course_chapters" in table_names:
+            chapter_columns = {column["name"] for column in inspector.get_columns("course_chapters")}
+            for column_name, ddl in {
+                "description": "TEXT NOT NULL DEFAULT ''",
+                "estimated_minutes": "INTEGER NOT NULL DEFAULT 0",
+                "learning_objectives_json": "TEXT NOT NULL DEFAULT '[]'",
+            }.items():
+                if column_name not in chapter_columns:
+                    connection.execute(text(f"ALTER TABLE course_chapters ADD COLUMN {column_name} {ddl}"))
+        if "course_sections" in table_names:
+            section_columns = {column["name"] for column in inspector.get_columns("course_sections")}
+            for column_name, ddl in {
+                "description": "TEXT NOT NULL DEFAULT ''",
+                "estimated_minutes": "INTEGER NOT NULL DEFAULT 0",
+            }.items():
+                if column_name not in section_columns:
+                    connection.execute(text(f"ALTER TABLE course_sections ADD COLUMN {column_name} {ddl}"))
+        if "course_blocks" in table_names:
+            block_columns = {column["name"] for column in inspector.get_columns("course_blocks")}
+            for column_name, ddl in {
+                "description": "TEXT NOT NULL DEFAULT ''",
+                "estimated_minutes": "INTEGER NOT NULL DEFAULT 0",
+                "alt_text": "TEXT NOT NULL DEFAULT ''",
+                "transcript": "TEXT NOT NULL DEFAULT ''",
+                "source_label": "VARCHAR(220) NOT NULL DEFAULT ''",
+                "rubric_json": "TEXT NOT NULL DEFAULT '{}'",
+                "completion_rule": "VARCHAR(40) NOT NULL DEFAULT 'manual'",
+                "strict_media": "BOOLEAN NOT NULL DEFAULT FALSE",
+            }.items():
+                if column_name not in block_columns:
+                    connection.execute(text(f"ALTER TABLE course_blocks ADD COLUMN {column_name} {ddl}"))
+        if "course_progress" in table_names:
+            progress_columns = {column["name"] for column in inspector.get_columns("course_progress")}
+            for column_name, ddl in {
+                "enrollment_source": "VARCHAR(40) NOT NULL DEFAULT 'self'",
+                "assignment_id": "INTEGER",
+                "deadline_at": "TIMESTAMP",
+                "last_activity_at": "TIMESTAMP",
+                "badge_awarded_at": "TIMESTAMP",
+                "certificate_awarded_at": "TIMESTAMP",
+            }.items():
+                if column_name not in progress_columns:
+                    connection.execute(text(f"ALTER TABLE course_progress ADD COLUMN {column_name} {ddl}"))
+        if "course_block_progress" in table_names:
+            block_progress_columns = {column["name"] for column in inspector.get_columns("course_block_progress")}
+            if "response_text" not in block_progress_columns:
+                connection.execute(text("ALTER TABLE course_block_progress ADD COLUMN response_text TEXT NOT NULL DEFAULT ''"))
+        if "awards" in table_names:
+            award_columns = {column["name"] for column in inspector.get_columns("awards")}
+            if "course_id" not in award_columns:
+                connection.execute(text("ALTER TABLE awards ADD COLUMN course_id INTEGER"))
 
 
 def ensure_default_test_sections() -> None:
@@ -5055,6 +5781,62 @@ def admin_list_courses(
     return [serialize_course(db, course, include_structure=True) for course in courses]
 
 
+@app.post("/admin/courses/authoring-suggestions", response_model=CourseAuthoringSuggestionOut)
+def admin_course_authoring_suggestions(
+    payload: CourseAuthoringSuggestionIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+):
+    title = payload.title.strip() or "New Course"
+    goal = payload.goal.strip() or "help learners build practical understanding and demonstrate readiness"
+    skills = clean_text_list(payload.skills, max_items=8) or ["Core concepts", "Practice", "Assessment readiness"]
+    minutes = max(int(payload.duration_minutes or 120), 15)
+    module_count = 4 if minutes >= 180 else 3
+    minutes_per_module = max(minutes // module_count, 10)
+    modules = []
+    for index in range(module_count):
+        skill = skills[index % len(skills)]
+        modules.append(
+            {
+                "title": f"Module {index + 1}: {skill}",
+                "description": f"Learners connect {skill.lower()} to {goal}.",
+                "estimated_minutes": minutes_per_module,
+                "learning_objectives": [
+                    f"Explain the role of {skill.lower()}",
+                    f"Apply {skill.lower()} in a realistic scenario",
+                ],
+                "items": [
+                    {"type": "lesson", "title": f"{skill} overview", "description": "Introduce the main ideas and expected outcome.", "estimated_minutes": max(minutes_per_module // 3, 5)},
+                    {"type": "video", "title": f"{skill} walkthrough", "description": "Show the process or example learners should follow.", "estimated_minutes": max(minutes_per_module // 3, 5)},
+                    {"type": "assessment", "title": f"{skill} check", "description": "Verify that learners can apply this module before moving on.", "estimated_minutes": max(minutes_per_module // 4, 5)},
+                ],
+            }
+        )
+    return CourseAuthoringSuggestionOut(
+        provider="manual_template",
+        course={
+            "title": title,
+            "subtitle": f"A structured course for {payload.audience.strip() or 'learners'}",
+            "summary": f"This course is designed to {goal}.",
+            "level": payload.level.strip() or "Beginner",
+            "estimated_minutes": minutes,
+            "skills": skills,
+            "learning_objectives": [
+                f"Understand the foundations of {title}",
+                "Practice with guided learning items",
+                "Demonstrate readiness through checks or assessments",
+            ],
+        },
+        modules=modules,
+        assessments=[
+            {
+                "title": f"{title} final check",
+                "description": "A final assessment that confirms course-level readiness.",
+                "question_guidance": "Use scenario-based one-answer and multiple-choice questions.",
+            }
+        ],
+    )
+
+
 @app.post("/admin/courses", response_model=CourseOut)
 def admin_create_course(
     payload: CourseCreateIn,
@@ -5065,11 +5847,20 @@ def admin_create_course(
     course = Course(
         title=title,
         slug=unique_course_slug(db, title),
+        subtitle=payload.subtitle.strip(),
         summary=payload.summary.strip(),
+        level=payload.level.strip(),
+        language=payload.language.strip() or "English",
+        instructor_name=payload.instructor_name.strip(),
+        estimated_minutes=payload.estimated_minutes,
+        skills_json=json.dumps(clean_text_list(payload.skills)),
+        learning_objectives_json=json.dumps(clean_text_list(payload.learning_objectives, max_len=220)),
         visibility=payload.visibility.value,
-        cover_url=validate_https_or_relative_url(payload.cover_url),
+        cover_url=validate_web_or_relative_url(payload.cover_url),
         xp_reward=payload.xp_reward,
         completion_badge_enabled=payload.completion_badge_enabled,
+        certificate_enabled=payload.certificate_enabled,
+        badge_enabled=payload.badge_enabled,
         strict_media=payload.strict_media,
         max_media_violations=payload.max_media_violations,
     )
@@ -5109,8 +5900,22 @@ def admin_update_course(
     if payload.title is not None:
         course.title = payload.title.strip()
         course.slug = unique_course_slug(db, course.title, existing_id=course.id)
+    if payload.subtitle is not None:
+        course.subtitle = payload.subtitle.strip()
     if payload.summary is not None:
         course.summary = payload.summary.strip()
+    if payload.level is not None:
+        course.level = payload.level.strip()
+    if payload.language is not None:
+        course.language = payload.language.strip() or "English"
+    if payload.instructor_name is not None:
+        course.instructor_name = payload.instructor_name.strip()
+    if payload.estimated_minutes is not None:
+        course.estimated_minutes = payload.estimated_minutes
+    if payload.skills is not None:
+        course.skills_json = json.dumps(clean_text_list(payload.skills))
+    if payload.learning_objectives is not None:
+        course.learning_objectives_json = json.dumps(clean_text_list(payload.learning_objectives, max_len=220))
     if payload.visibility is not None:
         course.visibility = payload.visibility.value
     if payload.status is not None:
@@ -5118,11 +5923,15 @@ def admin_update_course(
         if payload.status == CourseStatus.PUBLISHED and course.published_at is None:
             course.published_at = dt.datetime.utcnow()
     if "cover_url" in payload.model_fields_set:
-        course.cover_url = validate_https_or_relative_url(payload.cover_url)
+        course.cover_url = validate_web_or_relative_url(payload.cover_url)
     if payload.xp_reward is not None:
         course.xp_reward = payload.xp_reward
     if payload.completion_badge_enabled is not None:
         course.completion_badge_enabled = payload.completion_badge_enabled
+    if payload.certificate_enabled is not None:
+        course.certificate_enabled = payload.certificate_enabled
+    if payload.badge_enabled is not None:
+        course.badge_enabled = payload.badge_enabled
     if payload.strict_media is not None:
         course.strict_media = payload.strict_media
     if payload.max_media_violations is not None:
@@ -5150,6 +5959,179 @@ def admin_publish_course(
     db.commit()
     db.refresh(course)
     return serialize_course(db, course, include_structure=True)
+
+
+@app.get("/admin/courses/{course_id}/readiness", response_model=CourseReadinessOut)
+def admin_course_readiness(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return course_readiness(db, course)
+
+
+@app.post("/admin/courses/{course_id}/launch", response_model=CourseOut)
+def admin_launch_course(
+    course_id: int,
+    payload: CourseLaunchIn,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    readiness = course_readiness(db, course)
+    if payload.access_mode != CourseVisibility.PRIVATE and not readiness.ready:
+        failed = [item.label for item in readiness.items if not item.ok]
+        raise HTTPException(status_code=400, detail=f"Course is not ready: {', '.join(failed)}")
+    course.visibility = payload.access_mode.value
+    if payload.access_mode == CourseVisibility.PRIVATE:
+        course.status = CourseStatus.DRAFT.value
+    else:
+        course.status = CourseStatus.PUBLISHED.value
+        course.published_at = course.published_at or dt.datetime.utcnow()
+    if payload.access_mode == CourseVisibility.ASSIGNMENT_ONLY:
+        existing = db.scalar(
+            select(LearningAssignment)
+            .where(
+                LearningAssignment.target_type == LearningAssignmentTargetType.COURSE.value,
+                LearningAssignment.course_id == course.id,
+            )
+            .order_by(LearningAssignment.id.desc())
+        )
+        if not payload.user_ids and not payload.group_ids and existing is None:
+            raise HTTPException(status_code=400, detail="Assigned-only courses need at least one user or group.")
+        assignment_payload = LearningAssignmentCreateIn(
+            target_type=LearningAssignmentTargetType.COURSE,
+            course_id=course.id,
+            test_config_id=None,
+            title=payload.title or f"Course: {course.title}",
+            deadline_at=payload.deadline_at,
+            required=True,
+            pass_required=True,
+            consume_credits=False,
+            is_active=True,
+            user_ids=payload.user_ids if payload.user_ids or payload.group_ids else sorted([
+                recipient.recipient_id
+                for recipient in existing.recipients
+                if recipient.recipient_type == AssignmentRecipientType.USER.value
+            ]),
+            group_ids=payload.group_ids if payload.user_ids or payload.group_ids else sorted([
+                recipient.recipient_id
+                for recipient in existing.recipients
+                if recipient.recipient_type == AssignmentRecipientType.GROUP.value
+            ]),
+        )
+        validate_learning_assignment_target(db, assignment_payload)
+        assignment = existing or LearningAssignment(target_type=LearningAssignmentTargetType.COURSE.value, course_id=course.id)
+        assignment.title = assignment_payload.title
+        assignment.deadline_at = assignment_payload.deadline_at
+        assignment.required = assignment_payload.required
+        assignment.pass_required = assignment_payload.pass_required
+        assignment.consume_credits = assignment_payload.consume_credits
+        assignment.is_active = assignment_payload.is_active
+        if existing is None:
+            db.add(assignment)
+            db.flush()
+        replace_learning_assignment_recipients(db, assignment, assignment_payload)
+    course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.get("/admin/courses/{course_id}/learners", response_model=list[CourseLearnerOut])
+def admin_course_learners(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return course_learner_rows(db, course)
+
+
+@app.get("/admin/courses/{course_id}/analytics", response_model=CourseAnalyticsOut)
+def admin_course_analytics(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return course_analytics(db, course)
+
+
+@app.get("/admin/courses/{course_id}/activity", response_model=list[CourseActivityOut])
+def admin_course_activity(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    events = db.scalars(
+        select(LearningEvent)
+        .where(LearningEvent.course_id == course_id)
+        .order_by(LearningEvent.created_at.desc(), LearningEvent.id.desc())
+        .limit(200)
+    ).all()
+    users = db.scalars(select(User).where(User.id.in_({event.user_id for event in events}))).all() if events else []
+    user_map = {user.id: user for user in users}
+    return [
+        CourseActivityOut(
+            id=event.id,
+            user_id=event.user_id,
+            username=user_map.get(event.user_id).username if user_map.get(event.user_id) else "unknown",
+            event_type=event.event_type,
+            xp=int(event.xp or 0),
+            block_id=event.block_id,
+            test_config_id=event.test_config_id,
+            attempt_id=event.attempt_id,
+            metadata=parse_json_object(event.metadata_json),
+            created_at=event.created_at,
+        )
+        for event in events
+    ]
+
+
+@app.get("/admin/courses/{course_id}/export")
+def admin_course_export(
+    course_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    rows = course_learner_rows(db, course)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["user_id", "username", "email", "status", "percent_complete", "enrollment_source", "deadline_at", "started_at", "completed_at", "last_activity_at"])
+    for row in rows:
+        writer.writerow([
+            row.user_id,
+            row.username,
+            row.email,
+            row.status.value,
+            row.percent_complete,
+            row.enrollment_source,
+            row.deadline_at.isoformat() if row.deadline_at else "",
+            row.started_at.isoformat() if row.started_at else "",
+            row.completed_at.isoformat() if row.completed_at else "",
+            row.last_activity_at.isoformat() if row.last_activity_at else "",
+        ])
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="course_{course_id}_learners.csv"'},
+    )
 
 
 @app.delete("/admin/courses/{course_id}")
@@ -5180,7 +6162,14 @@ def admin_create_course_chapter(
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found.")
     next_position = (db.scalar(select(func.max(CourseChapter.position)).where(CourseChapter.course_id == course_id)) or 0) + 1
-    chapter = CourseChapter(course_id=course_id, title=payload.title.strip(), position=payload.position or next_position)
+    chapter = CourseChapter(
+        course_id=course_id,
+        title=payload.title.strip(),
+        description=payload.description.strip(),
+        estimated_minutes=payload.estimated_minutes,
+        learning_objectives_json=json.dumps(clean_text_list(payload.learning_objectives, max_len=220)),
+        position=payload.position or next_position,
+    )
     db.add(chapter)
     db.flush()
     db.add(CourseSection(chapter_id=chapter.id, title="New Section", position=1))
@@ -5201,6 +6190,9 @@ def admin_update_course_chapter(
     if chapter is None:
         raise HTTPException(status_code=404, detail="Chapter not found.")
     chapter.title = payload.title.strip()
+    chapter.description = payload.description.strip()
+    chapter.estimated_minutes = payload.estimated_minutes
+    chapter.learning_objectives_json = json.dumps(clean_text_list(payload.learning_objectives, max_len=220))
     if payload.position is not None:
         chapter.position = payload.position
     chapter.course.updated_at = dt.datetime.utcnow()
@@ -5220,7 +6212,13 @@ def admin_create_course_section(
     if chapter is None:
         raise HTTPException(status_code=404, detail="Chapter not found.")
     next_position = (db.scalar(select(func.max(CourseSection.position)).where(CourseSection.chapter_id == chapter_id)) or 0) + 1
-    section = CourseSection(chapter_id=chapter_id, title=payload.title.strip(), position=payload.position or next_position)
+    section = CourseSection(
+        chapter_id=chapter_id,
+        title=payload.title.strip(),
+        description=payload.description.strip(),
+        estimated_minutes=payload.estimated_minutes,
+        position=payload.position or next_position,
+    )
     db.add(section)
     chapter.course.updated_at = dt.datetime.utcnow()
     db.commit()
@@ -5247,6 +6245,8 @@ def admin_update_course_section(
             raise HTTPException(status_code=400, detail="Sections can only move inside the same course.")
         section.chapter_id = target_chapter.id
     section.title = payload.title.strip()
+    section.description = payload.description.strip()
+    section.estimated_minutes = payload.estimated_minutes
     if payload.position is not None:
         section.position = payload.position
     course.updated_at = dt.datetime.utcnow()
@@ -5255,11 +6255,38 @@ def admin_update_course_section(
     return serialize_course(db, course, include_structure=True)
 
 
+@app.delete("/admin/course-sections/{section_id}")
+def admin_delete_course_section(
+    section_id: int,
+    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    section = db.get(CourseSection, section_id)
+    if section is None:
+        raise HTTPException(status_code=404, detail="Section not found.")
+    course = section.chapter.course
+    block_ids = list(db.scalars(select(CourseBlock.id).where(CourseBlock.section_id == section_id)).all())
+    if block_ids:
+        db.execute(delete(CourseBlockProgress).where(CourseBlockProgress.block_id.in_(block_ids)))
+        db.execute(delete(LearningEvent).where(LearningEvent.block_id.in_(block_ids)))
+    db.delete(section)
+    course.updated_at = dt.datetime.utcnow()
+    db.commit()
+    return {"deleted": True}
+
+
 def normalize_course_block_payload(db: Session, payload: CourseBlockIn) -> dict:
     content = dict(payload.content or {})
+    if "html" in content:
+        content["html"] = sanitize_rich_text_html(content.get("html", ""))
     if payload.block_type == CourseBlockType.RICH_TEXT:
         content["html"] = sanitize_rich_text_html(content.get("html", ""))
-    external_url = validate_https_or_relative_url(payload.external_url) if payload.external_url else None
+    elif payload.block_type == CourseBlockType.PROJECT:
+        content["instructions"] = sanitize_rich_text_html(content.get("instructions", ""))
+        content["submission_type"] = str(content.get("submission_type") or "text")[:40]
+    elif payload.block_type == CourseBlockType.DISCUSSION:
+        content["prompt"] = sanitize_rich_text_html(content.get("prompt", ""))
+    external_url = validate_web_or_relative_url(payload.external_url) if payload.external_url else None
     if payload.asset_id is not None and db.get(Asset, payload.asset_id) is None:
         raise HTTPException(status_code=404, detail="Asset not found.")
     if payload.test_config_id is not None:
@@ -5272,7 +6299,17 @@ def normalize_course_block_payload(db: Session, payload: CourseBlockIn) -> dict:
         raise HTTPException(status_code=400, detail="Media/resource blocks need an uploaded asset or external URL.")
     if payload.block_type == CourseBlockType.LINK and not external_url:
         raise HTTPException(status_code=400, detail="Link blocks need a URL.")
-    return {"content": content, "external_url": external_url}
+    if payload.block_type == CourseBlockType.EXTERNAL_TOOL and not external_url:
+        raise HTTPException(status_code=400, detail="External tool blocks need a launch URL.")
+    completion_rule = payload.completion_rule.strip().lower() or "manual"
+    if completion_rule not in {"manual", "view", "watch_threshold", "pass_assessment", "submit", "participate", "launch"}:
+        completion_rule = "manual"
+    return {
+        "content": content,
+        "external_url": external_url,
+        "completion_rule": completion_rule,
+        "rubric_json": json.dumps(parse_json_object(json.dumps(payload.rubric or {}))),
+    }
 
 
 @app.post("/admin/course-sections/{section_id}/blocks", response_model=CourseOut)
@@ -5290,15 +6327,23 @@ def admin_create_course_block(
     block = CourseBlock(
         section_id=section_id,
         title=payload.title.strip(),
+        description=payload.description.strip(),
         block_type=payload.block_type.value,
         position=payload.position or next_position,
         required=payload.required,
         content_json=json.dumps(normalized["content"]),
+        estimated_minutes=payload.estimated_minutes,
+        alt_text=payload.alt_text.strip(),
+        transcript=payload.transcript.strip(),
+        source_label=payload.source_label.strip(),
+        rubric_json=normalized["rubric_json"],
+        completion_rule=normalized["completion_rule"],
         asset_id=payload.asset_id,
         external_url=normalized["external_url"],
         test_config_id=payload.test_config_id,
         gate_type=payload.gate_type.value if payload.block_type == CourseBlockType.ASSESSMENT else CourseGateType.NONE.value,
         completion_threshold_percent=payload.completion_threshold_percent,
+        strict_media=payload.strict_media,
         max_media_violations=payload.max_media_violations,
         xp_reward=payload.xp_reward,
     )
@@ -5325,16 +6370,24 @@ def admin_update_course_block(
     normalized = normalize_course_block_payload(db, payload)
     block.section_id = target_section.id
     block.title = payload.title.strip()
+    block.description = payload.description.strip()
     block.block_type = payload.block_type.value
     if payload.position is not None:
         block.position = payload.position
     block.required = payload.required
     block.content_json = json.dumps(normalized["content"])
+    block.estimated_minutes = payload.estimated_minutes
+    block.alt_text = payload.alt_text.strip()
+    block.transcript = payload.transcript.strip()
+    block.source_label = payload.source_label.strip()
+    block.rubric_json = normalized["rubric_json"]
+    block.completion_rule = normalized["completion_rule"]
     block.asset_id = payload.asset_id
     block.external_url = normalized["external_url"]
     block.test_config_id = payload.test_config_id
     block.gate_type = payload.gate_type.value if payload.block_type == CourseBlockType.ASSESSMENT else CourseGateType.NONE.value
     block.completion_threshold_percent = payload.completion_threshold_percent
+    block.strict_media = payload.strict_media
     block.max_media_violations = payload.max_media_violations
     block.xp_reward = payload.xp_reward
     block.updated_at = dt.datetime.utcnow()
@@ -5354,6 +6407,8 @@ def admin_delete_course_block(
     if block is None:
         raise HTTPException(status_code=404, detail="Block not found.")
     course = block.section.chapter.course
+    db.execute(delete(CourseBlockProgress).where(CourseBlockProgress.block_id == block_id))
+    db.execute(delete(LearningEvent).where(LearningEvent.block_id == block_id))
     db.delete(block)
     course.updated_at = dt.datetime.utcnow()
     db.commit()
@@ -5645,13 +6700,26 @@ def user_get_course(
     course = db.get(Course, course_id)
     if course is None or not user_can_access_course(db, course, current_user):
         raise HTTPException(status_code=404, detail="Course not found.")
-    get_course_progress(db, course, current_user, create=True)
-    db.commit()
     return serialize_course(db, course, user=current_user, include_structure=True)
 
 
+def active_course_assignment_for_user(db: Session, course: Course, user: User) -> LearningAssignment | None:
+    assignments = db.scalars(
+        select(LearningAssignment).where(
+            LearningAssignment.target_type == LearningAssignmentTargetType.COURSE.value,
+            LearningAssignment.course_id == course.id,
+            LearningAssignment.is_active.is_(True),
+        )
+    ).all()
+    for assignment in assignments:
+        if user.id in user_ids_for_learning_assignment(db, assignment):
+            return assignment
+    return None
+
+
+@app.post("/courses/{course_id}/enroll", response_model=CourseOut)
 @app.post("/courses/{course_id}/start", response_model=CourseOut)
-def user_start_course(
+def user_enroll_course(
     course_id: int,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
@@ -5659,7 +6727,12 @@ def user_start_course(
     course = db.get(Course, course_id)
     if course is None or not user_can_access_course(db, course, current_user):
         raise HTTPException(status_code=404, detail="Course not found.")
-    get_course_progress(db, course, current_user, create=True)
+    progress = get_course_progress(db, course, current_user, create=True)
+    assignment = active_course_assignment_for_user(db, course, current_user)
+    progress.enrollment_source = "assignment" if assignment else "self"
+    progress.assignment_id = assignment.id if assignment else None
+    progress.deadline_at = assignment.deadline_at if assignment else None
+    progress.last_activity_at = dt.datetime.utcnow()
     db.commit()
     return serialize_course(db, course, user=current_user, include_structure=True)
 
@@ -5678,13 +6751,16 @@ def user_update_course_block_progress(
         raise HTTPException(status_code=404, detail="Course block not found.")
     if course_block_is_locked(db, course, block, current_user):
         raise HTTPException(status_code=403, detail="This block is locked.")
+    course_progress = get_course_progress(db, course, current_user, create=True)
+    course_progress.last_activity_at = dt.datetime.utcnow()
     progress = get_block_progress(db, course, block, current_user, create=True)
-    if payload.violation_reason:
+    strict_tracking = bool(getattr(block, "strict_media", False))
+    if payload.violation_reason and strict_tracking:
         progress.violations = int(progress.violations or 0) + 1
         award_learning_xp(
             db,
             current_user,
-            event_type="media_violation",
+            event_type="activity_violation",
             xp=0,
             unique_key=f"block:{block.id}:violation:{current_user.id}:{uuid.uuid4().hex}",
             course_id=course.id,
@@ -5694,13 +6770,18 @@ def user_update_course_block_progress(
     progress.media_position_seconds = max(int(payload.media_position_seconds or 0), int(progress.media_position_seconds or 0))
     progress.media_duration_seconds = max(int(payload.media_duration_seconds or 0), int(progress.media_duration_seconds or 0))
     progress.progress_percent = max(float(progress.progress_percent or 0.0), float(payload.progress_percent or 0.0))
+    if payload.response_text is not None:
+        progress.response_text = str(payload.response_text or "").strip()
     threshold = max(min(int(block.completion_threshold_percent or 95), 100), 1)
     max_violations = max(int(block.max_media_violations if block.max_media_violations is not None else course.max_media_violations), 0)
+    violation_count = int(progress.violations or 0)
+    below_violation_limit = (not strict_tracking) or violation_count <= max_violations
     media_block = block.block_type in {CourseBlockType.VIDEO.value, CourseBlockType.IMAGE.value, CourseBlockType.FILE.value}
     complete_requested = bool(payload.completed)
     if media_block:
-        complete_requested = complete_requested and progress.progress_percent >= threshold and int(progress.violations or 0) <= max_violations
-    if int(progress.violations or 0) > max_violations:
+        complete_requested = complete_requested and progress.progress_percent >= threshold
+    complete_requested = complete_requested and below_violation_limit
+    if strict_tracking and violation_count > max_violations:
         progress.status = LearningProgressStatus.FAILED.value
     elif complete_requested:
         progress.status = LearningProgressStatus.COMPLETED.value
@@ -5797,7 +6878,8 @@ def user_start_test(
             raise HTTPException(status_code=403, detail="This course is not available to you.")
         if course_block_is_locked(db, course, block, current_user):
             raise HTTPException(status_code=403, detail="This assessment is locked.")
-        get_course_progress(db, course, current_user, create=True)
+        course_progress = get_course_progress(db, course, current_user, create=True)
+        course_progress.last_activity_at = dt.datetime.utcnow()
         course_context = (course, block)
         consumes_credit = False
     if assignment_id is not None:
@@ -5815,7 +6897,7 @@ def user_start_test(
         ]
         if len(finalized_attempts) >= max(int(assignment.attempts_allowed or 1), 1):
             raise HTTPException(status_code=400, detail="No assignment attempts remain.")
-        if assignment.pass_required and any(item.passed and not item.disqualified for item in finalized_attempts):
+        if assignment.pass_required and any(item.passed and not item.disqualified and not attempt_is_abandoned(item) for item in finalized_attempts):
             raise HTTPException(status_code=400, detail="Assignment is already passed.")
         consumes_credit = bool(assignment.consume_credits)
         if assignment.test_version_id:
@@ -6053,6 +7135,8 @@ def user_submit_test(
         block = db.get(CourseBlock, block_progress.block_id)
         if course is None or block is None:
             continue
+        course_progress = get_course_progress(db, course, current_user, create=True)
+        course_progress.last_activity_at = dt.datetime.utcnow()
         if passed and not attempt.disqualified:
             block_progress.status = LearningProgressStatus.COMPLETED.value
             block_progress.progress_percent = 100.0
@@ -6094,6 +7178,68 @@ def user_submit_test(
         remaining_credits=current_user.credits,
         disqualified=attempt.disqualified,
         review_available=True,
+    )
+
+
+@app.post("/assessments/abandon/{attempt_id}", response_model=SubmitAttemptOut)
+@app.post("/tests/abandon/{attempt_id}", response_model=SubmitAttemptOut)
+def user_abandon_test(
+    attempt_id: int,
+    payload: AbandonAttemptIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    attempt = db.get(Attempt, attempt_id)
+    if attempt is None or attempt.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Attempt not found.")
+    if attempt.status != AttemptStatus.IN_PROGRESS.value:
+        raise HTTPException(status_code=400, detail="Attempt is already finalized.")
+
+    variant_rows = parse_attempt_variants(attempt.question_variants_json)
+    attempt.score = 0
+    attempt.total_questions = max(int(attempt.total_questions or 0), len(variant_rows))
+    attempt.max_score = max(int(attempt.max_score or 0), int(attempt.total_questions or 0), 1)
+    attempt.passed = False
+    attempt.disqualified = False
+    attempt.status = AttemptStatus.ABANDONED.value
+    attempt.ended_at = dt.datetime.utcnow()
+
+    linked_block_progress = db.scalars(select(CourseBlockProgress).where(CourseBlockProgress.attempt_id == attempt.id)).all()
+    for block_progress in linked_block_progress:
+        course = db.get(Course, block_progress.course_id)
+        block = db.get(CourseBlock, block_progress.block_id)
+        if course is None or block is None:
+            continue
+        course_progress = get_course_progress(db, course, current_user, create=True)
+        course_progress.last_activity_at = dt.datetime.utcnow()
+        block_progress.status = LearningProgressStatus.ABANDONED.value
+        block_progress.progress_percent = 0.0
+        block_progress.updated_at = dt.datetime.utcnow()
+        refresh_course_completion(db, course, current_user)
+
+    award_learning_xp(
+        db,
+        current_user,
+        event_type="assessment_abandoned",
+        xp=0,
+        unique_key=f"attempt:{attempt.id}:abandoned:user:{current_user.id}",
+        test_config_id=attempt.test_config_id,
+        attempt_id=attempt.id,
+        metadata={"reason": payload.reason},
+    )
+    db.commit()
+    db.refresh(current_user)
+    return SubmitAttemptOut(
+        attempt_id=attempt.id,
+        passed=False,
+        score=0,
+        total_questions=attempt.total_questions,
+        max_score=question_max_score(attempt),
+        success_percent=0.0,
+        remaining_credits=current_user.credits,
+        disqualified=False,
+        abandoned=True,
+        review_available=False,
     )
 
 
@@ -6217,7 +7363,7 @@ def social_test_results(
         if user is None:
             continue
         total = question_max_score(attempt)
-        success_percent = (attempt.score / total) * 100
+        success_percent = 0.0 if attempt.disqualified or attempt_is_abandoned(attempt) else (attempt.score / total) * 100
         results.append(
             TestResultHistoryOut(
                 attempt_id=attempt.id,
@@ -6231,8 +7377,9 @@ def social_test_results(
                 score=attempt.score,
                 total_questions=attempt.total_questions,
                 max_score=total,
-                passed=attempt.passed,
+                passed=bool(attempt.passed and not attempt.disqualified and not attempt_is_abandoned(attempt)),
                 disqualified=bool(attempt.disqualified),
+                abandoned=attempt_is_abandoned(attempt),
                 success_percent=round(success_percent, 2),
                 ended_at=attempt.ended_at,
             )
@@ -6328,7 +7475,7 @@ def profile_me(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    tests_done, passed_tests, failed_tests, success_rate = profile_attempt_totals(db, current_user)
+    tests_done, passed_tests, failed_tests, disqualified_tests, abandoned_tests, success_rate = profile_attempt_totals(db, current_user)
     awards = db.scalars(
         select(Award).where(Award.user_id == current_user.id).order_by(Award.issued_at.desc(), Award.id.desc())
     ).all()
@@ -6337,6 +7484,8 @@ def profile_me(
         tests_done=tests_done,
         passed_tests=passed_tests,
         failed_tests=failed_tests,
+        disqualified_tests=disqualified_tests,
+        abandoned_tests=abandoned_tests,
         success_rate_percent=success_rate,
         awards=[serialize_award(award) for award in awards],
     )
@@ -6400,12 +7549,18 @@ def update_account_settings(
         current_user.public_profile_banner_overlay_color = sanitize_public_color(payload.public_profile_banner_overlay_color, "Banner overlay color")
     if "public_profile_panel_opacity" in payload.model_fields_set:
         current_user.public_profile_panel_opacity = sanitize_public_profile_int(payload.public_profile_panel_opacity, "Panel opacity", 55, 100) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_panel_opacity"]
+    if "public_profile_block_opacity" in payload.model_fields_set:
+        current_user.public_profile_block_opacity = sanitize_public_profile_int(payload.public_profile_block_opacity, "Block opacity", 20, 100) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_block_opacity"]
     if "public_profile_background_dim" in payload.model_fields_set:
         current_user.public_profile_background_dim = sanitize_public_profile_int(payload.public_profile_background_dim, "Background dim", 0, 90) or 0
     if "public_profile_background_blur" in payload.model_fields_set:
         current_user.public_profile_background_blur = sanitize_public_profile_int(payload.public_profile_background_blur, "Background blur", 0, 20) or 0
     if "public_profile_banner_height" in payload.model_fields_set:
         current_user.public_profile_banner_height = sanitize_public_profile_int(payload.public_profile_banner_height, "Banner height", 80, 320) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_height"]
+    if "public_profile_banner_opacity" in payload.model_fields_set:
+        current_user.public_profile_banner_opacity = sanitize_public_profile_int(payload.public_profile_banner_opacity, "Banner opacity", 0, 100) or 0
+    if "public_profile_banner_depth" in payload.model_fields_set:
+        current_user.public_profile_banner_depth = sanitize_public_profile_int(payload.public_profile_banner_depth, "Banner depth", 120, 900) or PUBLIC_PROFILE_NUMERIC_DEFAULTS["public_profile_banner_depth"]
     if "public_profile_card_radius" in payload.model_fields_set:
         current_user.public_profile_card_radius = sanitize_public_profile_int(payload.public_profile_card_radius, "Card radius", 0, 20) or 0
     if "public_profile_content_width" in payload.model_fields_set:
@@ -6418,6 +7573,8 @@ def update_account_settings(
         current_user.public_profile_animation_style = sanitize_public_animation_style(payload.public_profile_animation_style)
     if "public_profile_section_order" in payload.model_fields_set:
         current_user.public_profile_section_order = sanitize_public_section_order(payload.public_profile_section_order)
+    if "public_profile_section_layout" in payload.model_fields_set:
+        current_user.public_profile_section_layout = sanitize_public_section_layout(payload.public_profile_section_layout)
     if "public_profile_show_avatar" in payload.model_fields_set:
         current_user.public_profile_show_avatar = bool(payload.public_profile_show_avatar)
     if "public_profile_show_banner" in payload.model_fields_set:
@@ -6425,11 +7582,34 @@ def update_account_settings(
     if "public_profile_show_bio" in payload.model_fields_set:
         current_user.public_profile_show_bio = bool(payload.public_profile_show_bio)
     if "public_profile_show_stats" in payload.model_fields_set:
-        current_user.public_profile_show_stats = bool(payload.public_profile_show_stats)
+        legacy_stats_visible = bool(payload.public_profile_show_stats)
+        current_user.public_profile_show_stats = legacy_stats_visible
+        current_user.public_profile_show_score = legacy_stats_visible
+        current_user.public_profile_show_outcomes = legacy_stats_visible
+        current_user.public_profile_show_totals = legacy_stats_visible
+    if "public_profile_show_score" in payload.model_fields_set:
+        current_user.public_profile_show_score = bool(payload.public_profile_show_score)
+    if "public_profile_show_outcomes" in payload.model_fields_set:
+        current_user.public_profile_show_outcomes = bool(payload.public_profile_show_outcomes)
+    if "public_profile_show_totals" in payload.model_fields_set:
+        current_user.public_profile_show_totals = bool(payload.public_profile_show_totals)
+    if {"public_profile_show_score", "public_profile_show_outcomes", "public_profile_show_totals"} & payload.model_fields_set:
+        current_user.public_profile_show_stats = any((
+            bool(current_user.public_profile_show_score),
+            bool(current_user.public_profile_show_outcomes),
+            bool(current_user.public_profile_show_totals),
+        ))
     if "public_profile_show_topics" in payload.model_fields_set:
         current_user.public_profile_show_topics = bool(payload.public_profile_show_topics)
     if "public_profile_show_recent" in payload.model_fields_set:
         current_user.public_profile_show_recent = bool(payload.public_profile_show_recent)
+    if "public_profile_recent_attempts_limit" in payload.model_fields_set:
+        current_user.public_profile_recent_attempts_limit = sanitize_public_profile_int(
+            payload.public_profile_recent_attempts_limit,
+            "Recent attempts shown",
+            1,
+            PUBLIC_PROFILE_RECENT_ATTEMPTS_MAX,
+        ) or PUBLIC_PROFILE_RECENT_ATTEMPTS_DEFAULT
     if "public_profile_show_weekly" in payload.model_fields_set:
         current_user.public_profile_show_weekly = bool(payload.public_profile_show_weekly)
     if "public_profile_show_email" in payload.model_fields_set:
@@ -6526,7 +7706,7 @@ def public_profile(username: str, db: Annotated[Session, Depends(get_db)]):
             message="User profile is private.",
         )
 
-    tests_done, passed_tests, failed_tests, success_rate = profile_attempt_totals(db, user)
+    tests_done, passed_tests, failed_tests, disqualified_tests, abandoned_tests, success_rate = profile_attempt_totals(db, user)
     awards: list[Award] = []
     if user.show_public_awards:
         awards = db.scalars(
@@ -6557,28 +7737,37 @@ def public_profile(username: str, db: Annotated[Session, Depends(get_db)]):
         public_profile_warning_color=getattr(user, "public_profile_warning_color", None),
         public_profile_banner_overlay_color=getattr(user, "public_profile_banner_overlay_color", None),
         public_profile_panel_opacity=public_profile_number(user, "public_profile_panel_opacity"),
+        public_profile_block_opacity=public_profile_number(user, "public_profile_block_opacity"),
         public_profile_background_dim=public_profile_number(user, "public_profile_background_dim"),
         public_profile_background_blur=public_profile_number(user, "public_profile_background_blur"),
         public_profile_banner_height=public_profile_number(user, "public_profile_banner_height"),
+        public_profile_banner_opacity=public_profile_number(user, "public_profile_banner_opacity"),
+        public_profile_banner_depth=public_profile_number(user, "public_profile_banner_depth"),
         public_profile_card_radius=public_profile_number(user, "public_profile_card_radius"),
         public_profile_content_width=public_profile_number(user, "public_profile_content_width"),
         public_profile_section_gap=public_profile_number(user, "public_profile_section_gap"),
         public_profile_avatar_shape=getattr(user, "public_profile_avatar_shape", PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE) or PUBLIC_PROFILE_DEFAULT_AVATAR_SHAPE,
         public_profile_animation_style=getattr(user, "public_profile_animation_style", PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE) or PUBLIC_PROFILE_DEFAULT_ANIMATION_STYLE,
         public_profile_section_order=sanitize_public_section_order(getattr(user, "public_profile_section_order", PUBLIC_PROFILE_DEFAULT_SECTION_ORDER)),
+        public_profile_section_layout=sanitize_public_section_layout(getattr(user, "public_profile_section_layout", PUBLIC_PROFILE_DEFAULT_SECTION_LAYOUT)),
         public_profile_show_avatar=bool(user.public_profile_show_avatar),
         public_profile_show_banner=bool(user.public_profile_show_banner),
         public_profile_show_bio=bool(user.public_profile_show_bio),
         public_profile_show_stats=bool(user.public_profile_show_stats),
+        public_profile_show_score=public_profile_score_flag(user, "public_profile_show_score"),
+        public_profile_show_outcomes=public_profile_score_flag(user, "public_profile_show_outcomes"),
+        public_profile_show_totals=public_profile_score_flag(user, "public_profile_show_totals"),
         public_profile_show_topics=bool(user.public_profile_show_topics),
         public_profile_show_recent=bool(user.public_profile_show_recent),
+        public_profile_recent_attempts_limit=public_profile_recent_limit(user),
         public_profile_show_weekly=bool(user.public_profile_show_weekly),
         public_profile_show_email=bool(user.public_profile_show_email),
         public_profile_show_role=bool(user.public_profile_show_role),
         tests_done=tests_done,
         passed_tests=passed_tests,
         failed_tests=failed_tests,
-        disqualified_tests=metrics["disqualified_tests"],
+        disqualified_tests=disqualified_tests,
+        abandoned_tests=abandoned_tests,
         success_rate_percent=success_rate,
         average_score_percent=metrics["average_score_percent"],
         best_score_percent=metrics["best_score_percent"],
@@ -6629,6 +7818,13 @@ def award_certificate_pdf(
     user = db.get(User, award.user_id)
     attempt = db.get(Attempt, award.attempt_id)
     version = db.get(TestVersion, award.test_version_id) if award.test_version_id else None
+    course = db.get(Course, award.course_id) if award.course_id else None
+    score_line = f"Score: <strong>{attempt.score if attempt else 0}/{question_max_score(attempt) if attempt else 1}</strong>" if attempt else "Course completed successfully."
+    meta_line = (
+        f"Version {(version.version_number if version else '-')} | Attempt #{award.attempt_id}"
+        if attempt
+        else f"Course #{course.id if course else '-'}"
+    )
     try:
         from weasyprint import HTML
     except Exception as error:
@@ -6652,9 +7848,9 @@ def award_certificate_pdf(
             <h1>Certificate of Completion</h1>
             <p>This certifies that</p>
             <h2>{(user.username if user else 'User')}</h2>
-            <p>passed <strong>{award.title.replace('Certificate: ', '')}</strong>.</p>
-            <p>Score: <strong>{attempt.score if attempt else 0}/{question_max_score(attempt) if attempt else 1}</strong></p>
-            <p class="meta">Issued {award.issued_at.strftime('%Y-%m-%d')} | Version {(version.version_number if version else '-')} | Attempt #{award.attempt_id}</p>
+            <p>completed <strong>{award.title.replace('Certificate: ', '')}</strong>.</p>
+            <p>{score_line}</p>
+            <p class="meta">Issued {award.issued_at.strftime('%Y-%m-%d')} | {meta_line}</p>
         </section>
     </body>
     </html>

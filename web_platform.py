@@ -68,21 +68,29 @@ class AccountSettingsIn(BaseModel):
     public_profile_warning_color: str | None = Field(default=None, max_length=20)
     public_profile_banner_overlay_color: str | None = Field(default=None, max_length=20)
     public_profile_panel_opacity: int | None = Field(default=None, ge=55, le=100)
+    public_profile_block_opacity: int | None = Field(default=None, ge=20, le=100)
     public_profile_background_dim: int | None = Field(default=None, ge=0, le=90)
     public_profile_background_blur: int | None = Field(default=None, ge=0, le=20)
     public_profile_banner_height: int | None = Field(default=None, ge=80, le=320)
+    public_profile_banner_opacity: int | None = Field(default=None, ge=0, le=100)
+    public_profile_banner_depth: int | None = Field(default=None, ge=120, le=900)
     public_profile_card_radius: int | None = Field(default=None, ge=0, le=20)
     public_profile_content_width: int | None = Field(default=None, ge=760, le=1400)
     public_profile_section_gap: int | None = Field(default=None, ge=8, le=32)
     public_profile_avatar_shape: str | None = Field(default=None, max_length=20)
     public_profile_animation_style: str | None = Field(default=None, max_length=20)
     public_profile_section_order: str | None = Field(default=None, max_length=240)
+    public_profile_section_layout: str | None = Field(default=None, max_length=1400)
     public_profile_show_avatar: bool | None = None
     public_profile_show_banner: bool | None = None
     public_profile_show_bio: bool | None = None
     public_profile_show_stats: bool | None = None
+    public_profile_show_score: bool | None = None
+    public_profile_show_outcomes: bool | None = None
+    public_profile_show_totals: bool | None = None
     public_profile_show_topics: bool | None = None
     public_profile_show_recent: bool | None = None
+    public_profile_recent_attempts_limit: int | None = Field(default=None, ge=1, le=20)
     public_profile_show_weekly: bool | None = None
     public_profile_show_email: bool | None = None
     public_profile_show_role: bool | None = None
@@ -189,6 +197,11 @@ class SubmitAttemptIn(BaseModel):
     time_spent_seconds: dict[int, int] = Field(default_factory=dict)
 
 
+class AbandonAttemptIn(BaseModel):
+    reason: str = "learner_abandoned"
+    time_spent_seconds: dict[int, int] = Field(default_factory=dict)
+
+
 class CheatViolationIn(BaseModel):
     reason: str = Field(default="focus_lost", max_length=120)
 
@@ -214,11 +227,20 @@ class GroupIn(BaseModel):
 
 class CourseIn(BaseModel):
     title: str = Field(min_length=1, max_length=220)
+    subtitle: str = Field(default="", max_length=260)
     summary: str = ""
+    level: str = Field(default="", max_length=80)
+    language: str = Field(default="English", max_length=80)
+    instructor_name: str = Field(default="", max_length=160)
+    estimated_minutes: int = Field(default=0, ge=0)
+    skills: list[str] = Field(default_factory=list)
+    learning_objectives: list[str] = Field(default_factory=list)
     visibility: str = "private"
     cover_url: str | None = None
     xp_reward: int = Field(default=100, ge=0)
     completion_badge_enabled: bool = True
+    certificate_enabled: bool = False
+    badge_enabled: bool = True
     strict_media: bool = True
     max_media_violations: int = Field(default=3, ge=0, le=20)
     status: str | None = None
@@ -226,22 +248,34 @@ class CourseIn(BaseModel):
 
 class CourseChapterIn(BaseModel):
     title: str = Field(min_length=1, max_length=220)
+    description: str = ""
+    estimated_minutes: int = Field(default=0, ge=0)
+    learning_objectives: list[str] = Field(default_factory=list)
     position: int | None = None
 
 
 class CourseSectionIn(BaseModel):
     chapter_id: int | None = None
     title: str = Field(min_length=1, max_length=220)
+    description: str = ""
+    estimated_minutes: int = Field(default=0, ge=0)
     position: int | None = None
 
 
 class CourseBlockIn(BaseModel):
     section_id: int | None = None
     title: str = Field(min_length=1, max_length=220)
+    description: str = ""
     block_type: str = "rich_text"
     position: int | None = None
     required: bool = True
     content: dict[str, Any] = Field(default_factory=dict)
+    estimated_minutes: int = Field(default=0, ge=0)
+    alt_text: str = ""
+    transcript: str = ""
+    source_label: str = ""
+    rubric: dict[str, Any] = Field(default_factory=dict)
+    completion_rule: str = "manual"
     asset_id: int | None = None
     external_url: str | None = None
     test_config_id: int | None = None
@@ -255,6 +289,7 @@ class CourseBlockProgressIn(BaseModel):
     progress_percent: float = Field(default=0, ge=0, le=100)
     media_position_seconds: int = Field(default=0, ge=0)
     media_duration_seconds: int = Field(default=0, ge=0)
+    response_text: str | None = None
     completed: bool = False
     violation_reason: str | None = None
 
@@ -271,6 +306,23 @@ class LearningAssignmentIn(BaseModel):
     is_active: bool = True
     user_ids: list[int] = Field(default_factory=list)
     group_ids: list[int] = Field(default_factory=list)
+
+
+class CourseLaunchIn(BaseModel):
+    access_mode: str = "private"
+    title: str | None = None
+    deadline_at: str | None = None
+    user_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
+
+
+class CourseAuthoringSuggestionIn(BaseModel):
+    title: str = ""
+    audience: str = ""
+    goal: str = ""
+    level: str = ""
+    duration_minutes: int = Field(default=120, ge=15)
+    skills: list[str] = Field(default_factory=list)
 
 
 def get_token(request: Request) -> str | None:
@@ -596,6 +648,12 @@ def webapi_test_submit(request: Request, attempt_id: int, payload: SubmitAttempt
     return api_request(token, "POST", f"/tests/submit/{attempt_id}", json=payload.model_dump())
 
 
+@app.post("/webapi/tests/abandon/{attempt_id}")
+def webapi_test_abandon(request: Request, attempt_id: int, payload: AbandonAttemptIn):
+    token = require_token(request)
+    return api_request(token, "POST", f"/tests/abandon/{attempt_id}", json=payload.model_dump())
+
+
 @app.post("/webapi/tests/violation/{attempt_id}")
 def webapi_test_violation(request: Request, attempt_id: int, payload: CheatViolationIn):
     token = require_token(request)
@@ -681,6 +739,12 @@ def webapi_course_detail(request: Request, course_id: int):
 def webapi_course_start(request: Request, course_id: int):
     token = require_token(request)
     return api_request(token, "POST", f"/courses/{course_id}/start")
+
+
+@app.post("/webapi/courses/{course_id}/enroll")
+def webapi_course_enroll(request: Request, course_id: int):
+    token = require_token(request)
+    return api_request(token, "POST", f"/courses/{course_id}/enroll")
 
 
 @app.post("/webapi/courses/{course_id}/blocks/{block_id}/progress")
@@ -945,6 +1009,12 @@ def webapi_admin_create_course(request: Request, payload: CourseIn):
     return api_request(token, "POST", "/admin/courses", json=data)
 
 
+@app.post("/webapi/admin/courses/authoring-suggestions")
+def webapi_admin_course_authoring_suggestions(request: Request, payload: CourseAuthoringSuggestionIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", "/admin/courses/authoring-suggestions", json=payload.model_dump())
+
+
 @app.patch("/webapi/admin/courses/{course_id}")
 def webapi_admin_update_course(request: Request, course_id: int, payload: CourseIn):
     token, _ = require_admin(request)
@@ -955,6 +1025,58 @@ def webapi_admin_update_course(request: Request, course_id: int, payload: Course
 def webapi_admin_publish_course(request: Request, course_id: int):
     token, _ = require_admin(request)
     return api_request(token, "POST", f"/admin/courses/{course_id}/publish")
+
+
+@app.get("/webapi/admin/courses/{course_id}/readiness")
+def webapi_admin_course_readiness(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "GET", f"/admin/courses/{course_id}/readiness")
+
+
+@app.post("/webapi/admin/courses/{course_id}/launch")
+def webapi_admin_course_launch(request: Request, course_id: int, payload: CourseLaunchIn):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/courses/{course_id}/launch", json=payload.model_dump())
+
+
+@app.get("/webapi/admin/courses/{course_id}/learners")
+def webapi_admin_course_learners(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "GET", f"/admin/courses/{course_id}/learners")
+
+
+@app.get("/webapi/admin/courses/{course_id}/analytics")
+def webapi_admin_course_analytics(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "GET", f"/admin/courses/{course_id}/analytics")
+
+
+@app.get("/webapi/admin/courses/{course_id}/activity")
+def webapi_admin_course_activity(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "GET", f"/admin/courses/{course_id}/activity")
+
+
+@app.get("/webapi/admin/courses/{course_id}/export")
+def webapi_admin_course_export(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    response = requests.get(
+        f"{API_BASE_URL}/admin/courses/{course_id}/export",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=25,
+    )
+    if not response.ok:
+        detail = response.text or f"{response.status_code} error"
+        try:
+            detail = response.json().get("detail", detail)
+        except Exception:
+            pass
+        raise HTTPException(status_code=response.status_code, detail=detail)
+    return Response(
+        content=response.content,
+        media_type=response.headers.get("content-type", "text/csv"),
+        headers={"Content-Disposition": response.headers.get("content-disposition", f'attachment; filename="course_{course_id}_learners.csv"')},
+    )
 
 
 @app.delete("/webapi/admin/courses/{course_id}")
@@ -985,6 +1107,12 @@ def webapi_admin_create_course_section(request: Request, chapter_id: int, payloa
 def webapi_admin_update_course_section(request: Request, section_id: int, payload: CourseSectionIn):
     token, _ = require_admin(request)
     return api_request(token, "PATCH", f"/admin/course-sections/{section_id}", json=payload.model_dump(exclude_none=True))
+
+
+@app.delete("/webapi/admin/course-sections/{section_id}")
+def webapi_admin_delete_course_section(request: Request, section_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "DELETE", f"/admin/course-sections/{section_id}")
 
 
 @app.post("/webapi/admin/course-sections/{section_id}/blocks")

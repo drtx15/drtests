@@ -115,8 +115,13 @@
             </div>
         </div>
 
-        <main :class="['app-main', { 'admin-main': view==='admin' && isAdmin, 'admin-catalog-collapsed': view==='admin' && isAdmin && admin.catalogCollapsed, 'dashboard-main': authenticated && view==='dashboard', 'profile-main': view==='profile' || view==='settings' || view==='publicProfile', 'profile-fixed-main': view==='profile', 'profile-scroll-main': view==='settings' || view==='publicProfile', 'test-main': authenticated && view==='test', 'course-main': authenticated && view==='course', 'active-test-main': authenticated && view==='test' }]">
-            <div v-if="booting" class="state-card">Loading...</div>
+        <div v-if="busy || booting" :class="['global-activity-bar', { 'full-screen': view==='test' }]" aria-hidden="true"></div>
+
+        <main :data-view="view" :class="['app-main', { 'is-busy': busy || booting, 'admin-main': view==='admin' && isAdmin, 'admin-catalog-collapsed': view==='admin' && isAdmin && admin.catalogCollapsed, 'dashboard-main': authenticated && view==='dashboard', 'profile-main': view==='profile' || view==='settings' || view==='publicProfile', 'profile-fixed-main': view==='profile', 'profile-scroll-main': view==='settings' || view==='publicProfile', 'test-main': authenticated && view==='test', 'course-main': authenticated && view==='course', 'active-test-main': authenticated && view==='test' }]">
+            <div v-if="booting" class="state-card loading-card">
+                <span class="loader-ring" aria-hidden="true"></span>
+                <span>Loading...</span>
+            </div>
 
             <section v-else-if="!authenticated && view !== 'publicProfile'" class="auth-wrap">
                 <div class="auth-shell">
@@ -341,132 +346,134 @@
                             </div>
                             <div v-if="!dashboard.social_dashboard.tests.length" class="empty">No public assessments found.</div>
                             <div v-else-if="!filteredTests.length" class="empty">No assessments match your search.</div>
-                            <div
-                                v-for="test in filteredTests"
-                                :key="test.id"
-                                class="test-card"
-                            >
-                                <div class="test-top">
-                                    <div class="assessment-card-main">
-                                        <div class="assessment-icon" :data-topic="test.topic_name" aria-hidden="true">
-                                            <i class="bi bi-journal-check icon"></i>
-                                        </div>
-                                        <div>
-                                            <div class="test-title-row">
-                                                <span class="topic-badge" :data-topic="test.topic_name">{{ test.topic_name }}</span>
+                            <div v-else class="assessment-scroll-list">
+                                <div
+                                    v-for="test in filteredTests"
+                                    :key="test.id"
+                                    class="test-card"
+                                >
+                                    <div class="test-top">
+                                        <div class="assessment-card-main">
+                                            <div class="assessment-icon" :data-topic="test.topic_name" aria-hidden="true">
+                                                <i class="bi bi-journal-check icon"></i>
                                             </div>
-                                            <h3 class="test-title">{{ test.level_name }}</h3>
-                                        <div class="test-meta">
-                                            <span class="meta-chip meta-time">Time {{ Math.floor(test.duration_seconds / 60) }} min</span>
-                                            <span class="meta-chip meta-pass">Pass {{ Number(test.passing_percent).toFixed(0) }}%</span>
-                                            <span class="meta-chip meta-questions">
-                                                {{ test.questions_per_attempt || test.question_count }} {{ test.questions_per_attempt ? 'random' : (test.question_count === 1 ? 'question' : 'questions') }}
-                                            </span>
-                                        </div>
-                                        </div>
-                                    </div>
-                                    <div class="test-actions">
-                                        <button
-                                            class="btn primary small test-start-btn"
-                                            type="button"
-                                            @click="enterTestMode(test)"
-                                            :disabled="busy || !Number(me?.credits || 0)"
-                                            aria-label="Start test"
-                                            title="Start test"
-                                        >
-                                            <i class="bi bi-play-fill icon" aria-hidden="true"></i>
-                                            <span>Start</span>
-                                        </button>
-                                        <button
-                                            class="btn secondary small test-card-icon-btn"
-                                            type="button"
-                                            @click="openResults(test)"
-                                            :disabled="busy"
-                                            aria-label="View results"
-                                            title="View results"
-                                        >
-                                            <i class="bi bi-bar-chart-fill icon" aria-hidden="true"></i>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <details class="comment-disclosure">
-                                    <summary class="comment-summary">
-                                        <span class="comment-toggle">
-                                            {{ commentCount(test.id) }} {{ commentCount(test.id) === 1 ? 'note' : 'notes' }}
-                                            <i class="bi bi-chevron-down comment-chevron" aria-hidden="true"></i>
-                                        </span>
-                                        <span v-if="commentCount(test.id)" class="muted small">{{ lastCommentLabel(test.id) }}</span>
-                                    </summary>
-
-                                    <div class="comment-section">
-                                        <div class="comment-form">
-                                            <div class="avatar avatar-sm comment-compose-avatar" :style="avatarStyle(me?.username)" aria-hidden="true">
-                                                {{ userInitials(me?.username) }}
-                                            </div>
-                                            <textarea
-                                                v-model="commentDrafts[test.id]"
-                                                rows="1"
-                                                placeholder="Add an internal note"
-                                            ></textarea>
-                                            <button
-                                                class="btn primary small comment-submit icon-btn"
-                                                @click="postComment(test.id)"
-                                                :disabled="busy"
-                                                aria-label="Post note"
-                                                title="Post note"
-                                            >
-                                                <i class="bi bi-send icon" aria-hidden="true"></i>
-                                            </button>
-                                        </div>
-
-                                        <div class="comment-thread">
-                                            <div class="comment-list">
-                                                <div
-                                                    v-for="comment in visibleComments(test.id)"
-                                                    :key="comment.id"
-                                                    :class="['comment-item', { mine: comment.username === me?.username }]"
-                                                >
-                                                    <div class="avatar" :style="avatarStyle(comment.username)" aria-hidden="true">
-                                                        {{ userInitials(comment.username) }}
-                                                    </div>
-                                                    <div class="comment-content">
-                                                        <div class="comment-meta">
-                                                            <span class="user-name-inline">
-                                                                <strong>{{ comment.username }}</strong>
-                                                                <i
-                                                                    v-if="userDisplayRankFor(comment)"
-                                                                    :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(comment).rank}`]"
-                                                                    :title="userRankTitle(comment)"
-                                                                    :aria-label="userRankTitle(comment)"
-                                                                ></i>
-                                                                <i
-                                                                    v-if="isOfficialUser(comment)"
-                                                                    class="bi bi-patch-check user-official-icon"
-                                                                    title="Official account"
-                                                                    aria-label="Official account"
-                                                                ></i>
-                                                            </span>
-                                                            <span>{{ formatDate(comment.created_at) }}</span>
-                                                        </div>
-                                                        <p class="comment-bubble">{{ comment.content }}</p>
-                                                    </div>
+                                            <div>
+                                                <div class="test-title-row">
+                                                    <span class="topic-badge" :data-topic="test.topic_name">{{ test.topic_name }}</span>
+                                                </div>
+                                                <h3 class="test-title">{{ test.level_name }}</h3>
+                                                <div class="test-meta">
+                                                    <span class="meta-chip meta-time">Time {{ Math.floor(test.duration_seconds / 60) }} min</span>
+                                                    <span class="meta-chip meta-pass">Pass {{ Number(test.passing_percent).toFixed(0) }}%</span>
+                                                    <span class="meta-chip meta-questions">
+                                                        {{ test.questions_per_attempt || test.question_count }} {{ test.questions_per_attempt ? 'random' : (test.question_count === 1 ? 'question' : 'questions') }}
+                                                    </span>
                                                 </div>
                                             </div>
-                                            <div v-if="hasMoreComments(test.id)" class="comment-more-wrap">
-                                                <a
-                                                    class="comment-more-text"
-                                                    href="#"
-                                                    @click.prevent="showMoreComments(test.id)"
-                                                    aria-label="Show more notes"
-                                                    title="Show more notes"
-                                                >
-                                                    Show more
-                                                </a>
-                                            </div>
+                                        </div>
+                                        <div class="test-actions">
+                                            <button
+                                                class="btn primary small test-start-btn"
+                                                type="button"
+                                                @click="enterTestMode(test)"
+                                                :disabled="busy || !Number(me?.credits || 0)"
+                                                aria-label="Start test"
+                                                title="Start test"
+                                            >
+                                                <i class="bi bi-play-fill icon" aria-hidden="true"></i>
+                                                <span>Start</span>
+                                            </button>
+                                            <button
+                                                class="btn secondary small test-card-icon-btn"
+                                                type="button"
+                                                @click="openResults(test)"
+                                                :disabled="busy"
+                                                aria-label="View results"
+                                                title="View results"
+                                            >
+                                                <i class="bi bi-bar-chart-fill icon" aria-hidden="true"></i>
+                                            </button>
                                         </div>
                                     </div>
-                                </details>
+
+                                    <details class="comment-disclosure">
+                                        <summary class="comment-summary">
+                                            <span class="comment-toggle">
+                                                {{ commentCount(test.id) }} {{ commentCount(test.id) === 1 ? 'note' : 'notes' }}
+                                                <i class="bi bi-chevron-down comment-chevron" aria-hidden="true"></i>
+                                            </span>
+                                            <span v-if="commentCount(test.id)" class="muted small">{{ lastCommentLabel(test.id) }}</span>
+                                        </summary>
+
+                                        <div class="comment-section">
+                                            <div class="comment-form">
+                                                <div class="avatar avatar-sm comment-compose-avatar" :style="avatarStyle(me?.username)" aria-hidden="true">
+                                                    {{ userInitials(me?.username) }}
+                                                </div>
+                                                <textarea
+                                                    v-model="commentDrafts[test.id]"
+                                                    rows="1"
+                                                    placeholder="Add an internal note"
+                                                ></textarea>
+                                                <button
+                                                    class="btn primary small comment-submit icon-btn"
+                                                    @click="postComment(test.id)"
+                                                    :disabled="busy"
+                                                    aria-label="Post note"
+                                                    title="Post note"
+                                                >
+                                                    <i class="bi bi-send icon" aria-hidden="true"></i>
+                                                </button>
+                                            </div>
+
+                                            <div class="comment-thread">
+                                                <div class="comment-list">
+                                                    <div
+                                                        v-for="comment in visibleComments(test.id)"
+                                                        :key="comment.id"
+                                                        :class="['comment-item', { mine: comment.username === me?.username }]"
+                                                    >
+                                                        <div class="avatar" :style="avatarStyle(comment.username)" aria-hidden="true">
+                                                            {{ userInitials(comment.username) }}
+                                                        </div>
+                                                        <div class="comment-content">
+                                                            <div class="comment-meta">
+                                                                <span class="user-name-inline">
+                                                                    <strong>{{ comment.username }}</strong>
+                                                                    <i
+                                                                        v-if="userDisplayRankFor(comment)"
+                                                                        :class="['bi', 'bi-award', 'user-rank-icon', `rank-${userDisplayRankFor(comment).rank}`]"
+                                                                        :title="userRankTitle(comment)"
+                                                                        :aria-label="userRankTitle(comment)"
+                                                                    ></i>
+                                                                    <i
+                                                                        v-if="isOfficialUser(comment)"
+                                                                        class="bi bi-patch-check user-official-icon"
+                                                                        title="Official account"
+                                                                        aria-label="Official account"
+                                                                    ></i>
+                                                                </span>
+                                                                <span>{{ formatDate(comment.created_at) }}</span>
+                                                            </div>
+                                                            <p class="comment-bubble">{{ comment.content }}</p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div v-if="hasMoreComments(test.id)" class="comment-more-wrap">
+                                                    <a
+                                                        class="comment-more-text"
+                                                        href="#"
+                                                        @click.prevent="showMoreComments(test.id)"
+                                                        aria-label="Show more notes"
+                                                        title="Show more notes"
+                                                    >
+                                                        Show more
+                                                    </a>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </details>
+                                </div>
                             </div>
                         </article>
                     </div>
@@ -560,7 +567,10 @@
                 </section>
 
                 <section v-else-if="view==='course'" class="course-player-page">
-                    <div v-if="courseSession.loading" class="state-card">Loading course...</div>
+                    <div v-if="courseSession.loading" class="state-card loading-card">
+                        <span class="loader-ring" aria-hidden="true"></span>
+                        <span>Loading course...</span>
+                    </div>
                     <div v-else-if="!courseSession.course" class="state-card">Course not found.</div>
                     <div v-else-if="courseSession.mode === 'home'" class="course-home-layout">
                         <article class="panel course-home-main">
@@ -1415,7 +1425,10 @@
                         </button>
                     </div>
 
-                    <div v-if="settings.loading" class="state-card">Loading settings...</div>
+                    <div v-if="settings.loading" class="state-card loading-card">
+                        <span class="loader-ring" aria-hidden="true"></span>
+                        <span>Loading settings...</span>
+                    </div>
                     <div v-else class="settings-layout">
                         <aside class="settings-summary">
                             <div class="settings-profile-preview">
@@ -1788,7 +1801,10 @@
                         </div>
                     </div>
 
-                    <div v-if="publicProfile.loading" class="state-card">Loading profile...</div>
+                    <div v-if="publicProfile.loading" class="state-card loading-card">
+                        <span class="loader-ring" aria-hidden="true"></span>
+                        <span>Loading profile...</span>
+                    </div>
                     <article
                         v-else-if="publicProfile.data"
                         :class="['public-profile-shell', `avatar-${publicProfileStats.avatarShape || 'circle'}`, `motion-${publicProfileStats.animationStyle || 'none'}`, { 'has-cover': publicProfileStats.profilePublic && publicProfileStats.showBanner && publicProfileStats.backgroundUrl }]"

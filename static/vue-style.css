@@ -490,6 +490,61 @@ p {
     color: var(--muted);
 }
 
+.global-activity-bar {
+    position: fixed;
+    top: var(--header-height);
+    left: 0;
+    right: 0;
+    z-index: 160;
+    height: 2px;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.global-activity-bar.full-screen {
+    top: 0;
+}
+
+.global-activity-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 42%;
+    background: linear-gradient(90deg, transparent, var(--primary), color-mix(in srgb, var(--primary) 42%, white), transparent);
+    transform: translateX(-120%);
+    animation: globalActivityRun 1.05s cubic-bezier(0.55, 0, 0.35, 1) infinite;
+}
+
+.loading-card {
+    position: relative;
+    display: inline-grid;
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    min-width: min(280px, 100%);
+    overflow: hidden;
+}
+
+.loading-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(100deg, transparent 0%, rgba(255, 255, 255, 0.08) 44%, transparent 74%);
+    transform: translateX(-120%);
+    animation: loadingCardSheen 1.6s ease-in-out infinite;
+}
+
+.loader-ring {
+    width: 18px;
+    height: 18px;
+    border: 2px solid color-mix(in srgb, var(--primary) 24%, transparent);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: loaderSpin 0.82s linear infinite;
+}
+
 .section-head,
 .modal-head,
 .admin-modal-head {
@@ -614,6 +669,14 @@ p {
     }
 }
 
+.motion-enhanced .app-main > section {
+    transform-origin: 50% 18px;
+}
+
+.motion-enhanced .app-main.is-busy :is(.panel, .admin-content > article, .course-block-panel, .settings-band, .profile-hero-panel, .public-profile-shell) {
+    transition: border-color 160ms ease, background-color 160ms ease, opacity 160ms ease;
+}
+
 .motion-enhanced .system-toast,
 .motion-enhanced .dashboard-view .test-card,
 .motion-enhanced .dashboard-view .quick-stats div,
@@ -633,6 +696,23 @@ p {
     will-change: transform;
 }
 
+.motion-enhanced :is(.progress-track, .profile-skill-track, .profile-week-bar-track, .profile-overall-track, .public-topic-track) span {
+    position: relative;
+    overflow: hidden;
+}
+
+.motion-enhanced :is(.progress-track, .profile-skill-track, .profile-week-bar-track, .profile-overall-track, .public-topic-track) span::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+    opacity: 0.64;
+    transform: translateX(-120%);
+    animation: progressLightSweep 3.8s ease-in-out 600ms infinite;
+}
+
 .motion-enhanced .test-progress span {
     transition: width 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -647,6 +727,36 @@ p {
 
 .motion-enhanced .test-timer.urgent .bi {
     animation: timerIconPulse 920ms ease-in-out infinite;
+}
+
+.motion-enhanced .test-question-dot.active {
+    animation: activeStepPulse 2.2s ease-in-out infinite;
+}
+
+.motion-enhanced .test-result-mark {
+    animation: resultBadgeSettle 620ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.motion-enhanced .course-outline-block.active,
+.motion-enhanced .admin-catalog-item.active {
+    overflow: hidden;
+}
+
+.motion-enhanced .course-outline-block.active::before,
+.motion-enhanced .admin-catalog-item.active::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    background: linear-gradient(180deg, transparent, var(--primary), transparent);
+    animation: activeRailFlow 2.8s ease-in-out infinite;
+}
+
+.motion-enhanced .course-block-panel,
+.motion-enhanced .course-builder-tab-panel,
+.motion-enhanced .settings-mini-preview,
+.motion-enhanced .public-profile-shell {
+    will-change: transform, opacity;
 }
 
 .motion-enhanced :is(.btn, .icon-btn, .nav-btn, .theme-toggle, .test-question-dot, .test-option-choice) {
@@ -720,6 +830,84 @@ p {
     }
 }
 
+@keyframes globalActivityRun {
+    0% {
+        transform: translateX(-120%);
+    }
+    100% {
+        transform: translateX(260%);
+    }
+}
+
+@keyframes loadingCardSheen {
+    0% {
+        transform: translateX(-120%);
+    }
+    62%,
+    100% {
+        transform: translateX(120%);
+    }
+}
+
+@keyframes loaderSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes progressLightSweep {
+    0%,
+    34% {
+        opacity: 0;
+        transform: translateX(-120%);
+    }
+    48% {
+        opacity: 0.7;
+    }
+    78%,
+    100% {
+        opacity: 0;
+        transform: translateX(120%);
+    }
+}
+
+@keyframes activeStepPulse {
+    0%,
+    100% {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+    }
+    50% {
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent);
+    }
+}
+
+@keyframes activeRailFlow {
+    0%,
+    100% {
+        opacity: 0.4;
+        transform: translateY(-24%);
+    }
+    50% {
+        opacity: 1;
+        transform: translateY(24%);
+    }
+}
+
+@keyframes resultBadgeSettle {
+    0% {
+        opacity: 0;
+        transform: scale(0.78) rotate(-8deg);
+    }
+    58% {
+        opacity: 1;
+        transform: scale(1.08) rotate(2deg);
+    }
+    100% {
+        opacity: 1;
+        transform: scale(1) rotate(0deg);
+    }
+}
+
 @keyframes timerIconPulse {
     0%,
     100% {
@@ -733,6 +921,17 @@ p {
 @media (prefers-reduced-motion: reduce) {
     .action-burst-layer {
         display: none;
+    }
+
+    .global-activity-bar::before,
+    .loading-card::after,
+    .loader-ring,
+    .motion-enhanced :is(.progress-track, .profile-skill-track, .profile-week-bar-track, .profile-overall-track, .public-topic-track) span::after,
+    .motion-enhanced .test-question-dot.active,
+    .motion-enhanced .test-result-mark,
+    .motion-enhanced .course-outline-block.active::before,
+    .motion-enhanced .admin-catalog-item.active::before {
+        animation: none !important;
     }
 
     .motion-enhanced :is(.btn, .icon-btn, .nav-btn, .theme-toggle, .profile-btn, .course-card, .test-card, .course-outline-block, .course-content-toggle, .assignment-row, .test-question-dot, .test-option-choice, .profile-score-ring, .profile-skill-row, .profile-outcome-row, .profile-trend-stat-grid > div, .profile-week-bar, .profile-trend-timeline-item, .achievement-row, .trend-dot),
@@ -982,6 +1181,7 @@ textarea:focus {
     display: grid;
     grid-template-columns: 248px minmax(420px, 1fr) 310px;
     gap: 16px;
+    overflow: hidden;
 }
 
 .dashboard-view .left-col,
@@ -1008,11 +1208,20 @@ textarea:focus {
     min-height: 0;
     display: grid;
     gap: 14px;
+    overflow: hidden;
 }
 
 .left-col,
 .side-col {
     grid-template-rows: auto minmax(0, 1fr);
+}
+
+.side-col {
+    grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.dashboard-view :is(.leaderboard-panel, .performance-panel, .activity-panel) {
+    min-height: 0;
 }
 
 .main-col,
@@ -1026,10 +1235,67 @@ textarea:focus {
     scrollbar-width: none;
 }
 
+.dashboard-view .main-col {
+    display: flex;
+    flex-direction: column;
+    align-content: start;
+    overflow-y: hidden;
+    overflow-x: hidden;
+    padding-right: 4px;
+}
+
+.dashboard-view .main-col::-webkit-scrollbar,
+.dashboard-view .feed-scroll::-webkit-scrollbar,
+.dashboard-view .people-list::-webkit-scrollbar,
+.dashboard-view .course-card-grid::-webkit-scrollbar,
+.assessment-scroll-list::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+}
+
 .available-tests-panel {
-    padding: 0;
-    background: transparent;
-    border: 0;
+    flex: 1 1 360px;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+    overflow: hidden;
+}
+
+.dashboard-view .assignment-panel,
+.dashboard-view .course-catalog-panel {
+    flex: 0 0 auto;
+}
+
+.dashboard-view .course-catalog-panel {
+    max-height: min(400px, 46vh);
+    overflow: hidden;
+}
+
+.dashboard-view .course-card-grid {
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 4px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.assessment-scroll-list {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-content: start;
+    gap: 12px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 4px 2px 0;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.assessment-scroll-list > .test-card {
+    flex: 0 0 auto;
 }
 
 .course-catalog-panel {
@@ -1119,7 +1385,23 @@ textarea:focus {
 }
 
 .dashboard-view .activity-panel {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
     animation-delay: 210ms;
+}
+
+.dashboard-view .activity-panel .empty {
+    align-self: start;
+}
+
+.dashboard-view .activity-panel .feed-scroll {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 4px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 }
 
 .advanced-filter-panel {
@@ -1354,7 +1636,7 @@ textarea:focus {
 .test-card {
     position: relative;
     overflow: hidden;
-    margin-bottom: 12px;
+    margin-bottom: 0;
 }
 
 .test-card::before {
@@ -1399,10 +1681,10 @@ textarea:focus {
 
 .test-top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 14px;
+    grid-template-columns: minmax(0, 1fr) minmax(110px, auto);
+    gap: 12px;
     align-items: center;
-    padding: 14px 16px;
+    padding: 12px 14px;
 }
 
 .assessment-card-main {
@@ -1430,12 +1712,14 @@ textarea:focus {
     margin: 4px 0 8px;
     font-size: 17px;
     line-height: 1.25;
+    overflow-wrap: anywhere;
 }
 
 .test-actions {
     display: flex;
     gap: 8px;
     align-items: center;
+    justify-content: flex-end;
 }
 
 .test-start-btn {
@@ -1721,6 +2005,20 @@ textarea:focus {
 
 .feed-head {
     grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+}
+
+.feed-head > div:nth-child(2) {
+    min-width: 0;
+}
+
+.feed-head .muted,
+.feed-meta {
+    overflow-wrap: anywhere;
+}
+
+.activity-item .result-chip {
+    justify-self: end;
 }
 
 .user-actions {
@@ -6917,6 +7215,7 @@ h3 .user-rank-icon {
 
 .course-outline-block,
 .course-admin-block {
+    position: relative;
     width: 100%;
     min-height: 38px;
     display: grid;
@@ -8273,6 +8572,17 @@ h3 .user-rank-icon {
     .course-insights-grid {
         height: auto;
         grid-template-columns: 1fr;
+    }
+
+    .available-tests-panel {
+        height: auto;
+        min-height: 0;
+    }
+
+    .assessment-scroll-list,
+    .dashboard-view .activity-panel .feed-scroll {
+        max-height: none;
+        overflow: visible;
     }
 
     .course-preview-resize-handle {

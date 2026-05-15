@@ -1704,39 +1704,50 @@ createApp({
             this.scheduleAdminSortableRefresh();
             this.scheduleSettingsSortableRefresh();
             this.syncRouteState();
+            this.queueViewAnimation();
         },
         "admin.activeTab"() {
             this.scheduleAdminSortableRefresh();
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.queueViewAnimation();
         },
         "admin.selectedCourseId"() {
             this.scheduleAdminSortableRefresh();
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.queueViewAnimation();
         },
         "admin.selectedTestConfigId"() {
             this.scheduleAdminSortableRefresh();
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.queueViewAnimation();
         },
         "admin.selectedUserId"() {
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.queueViewAnimation();
         },
         "admin.selectedUserAttemptId"() {
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.animateAdminWorkspaceChange();
         },
         "admin.courseBuilderTab"() {
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.animateAdminWorkspaceChange();
         },
         "admin.coursePreviewBlockId"() {
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.animateAdminPreviewFocus();
         },
         "admin.catalogCollapsed"() {
             this.syncRouteState();
+            if (!this.booting && this.view === "admin") this.queueViewAnimation();
         },
         "courseSession.mode"() {
             this.syncRouteState();
+            if (!this.booting && this.view === "course") this.queueViewAnimation();
         },
         "courseSession.active_block_id"() {
             this.syncRouteState();
+            if (!this.booting && this.view === "course") this.animateCourseBlockChange();
         },
         "admin.courseModalOpen"() {
             this.scheduleAdminSortableRefresh();
@@ -2347,6 +2358,9 @@ createApp({
                 const root = this.motionDomRoot();
                 const selectorsByView = {
                     dashboard: [
+                        ".dashboard-view .left-col > *",
+                        ".dashboard-view .center-col > *",
+                        ".dashboard-view .right-col > *",
                         ".dashboard-view .quick-stats > div",
                         ".dashboard-view .course-card",
                         ".dashboard-view .test-card",
@@ -2355,7 +2369,11 @@ createApp({
                         ".dashboard-view .activity-item",
                     ],
                     course: [
+                        ".course-player-page .course-home-layout > *",
+                        ".course-player-page .course-hero",
+                        ".course-player-page .course-home-sidebar > *",
                         ".course-player-page .course-outline",
+                        ".course-player-page .course-outline-chapter",
                         ".course-player-page .course-outline-block",
                         ".course-player-page .course-block-panel",
                         ".course-player-page .course-block-panel > *",
@@ -2363,7 +2381,12 @@ createApp({
                     test: [
                         ".test-page .test-start-panel",
                         ".test-page .test-result-panel",
+                        ".test-page .test-result-summary > *",
+                        ".test-page .review-section-row",
+                        ".test-page .review-answer-row",
                         ".test-page .test-runner-panel",
+                        ".test-page .test-runner-head",
+                        ".test-page .test-security-banner",
                         ".test-page .test-question-card",
                         ".test-page .test-question-dot",
                     ],
@@ -2385,6 +2408,9 @@ createApp({
                         ".settings-page .settings-page-head",
                         ".settings-page .settings-summary",
                         ".settings-page .settings-band",
+                        ".settings-page .settings-band > *",
+                        ".settings-page .settings-control-row",
+                        ".settings-page .settings-control-card",
                         ".settings-page .settings-mini-section-card",
                     ],
                     publicProfile: [
@@ -2406,6 +2432,12 @@ createApp({
                         ".admin-main .admin-catalog",
                         ".admin-main .admin-content > article",
                         ".admin-main .admin-record-detail",
+                        ".admin-main .admin-catalog-item",
+                        ".admin-main .course-builder-tabs button",
+                        ".admin-main .course-builder-tab-panel",
+                        ".admin-main .course-learners-summary > div",
+                        ".admin-main .course-learner-row",
+                        ".admin-main .admin-data-panel",
                     ],
                 };
                 const selectors = selectorsByView[this.view] || selectorsByView.dashboard;
@@ -2431,6 +2463,10 @@ createApp({
                     onComplete: () => {
                         this.refreshGsapDraggables();
                         if (this.view === "profile") this.animateProfileMetrics();
+                        if (this.view === "publicProfile") this.animatePublicProfileMetrics();
+                        if (this.view === "settings") this.animateSettingsPreview();
+                        if (this.view === "course") this.animateCourseMeters();
+                        if (this.view === "test") this.animateTestMeters();
                     },
                 });
             });
@@ -2515,12 +2551,67 @@ createApp({
                 }
             });
         },
+        animateMeterFills(selector, options = {}) {
+            this.$nextTick(() => {
+                if (!this.motionEnabled()) return;
+                const targets = Array.from(this.motionDomRoot().querySelectorAll(selector))
+                    .filter((element, index, list) => list.indexOf(element) === index)
+                    .filter((element) => options.includeAdmin || !this.isAdminSurface(element));
+                if (!targets.length) return;
+                window.gsap.killTweensOf(targets);
+                window.gsap.fromTo(targets, {
+                    scaleX: 0,
+                    transformOrigin: "0 50%",
+                }, {
+                    scaleX: 1,
+                    duration: options.duration ?? 0.52,
+                    stagger: options.stagger ?? 0.018,
+                    ease: options.ease || "power3.out",
+                    clearProps: "transform",
+                });
+            });
+        },
+        animatePublicProfileMetrics() {
+            if (this.view !== "publicProfile") return;
+            this.animateMeterFills(".public-profile-page .public-topic-track span, .public-profile-page .public-week-bar, .public-profile-page .public-outcome-stack span", {
+                duration: 0.58,
+                stagger: 0.024,
+            });
+        },
+        animateSettingsPreview() {
+            if (this.view !== "settings") return;
+            this.animateScopedTargets(".settings-page .settings-mini-preview, .settings-page .settings-mini-section-card, .settings-page .settings-mini-score", {
+                y: 8,
+                duration: 0.34,
+                stagger: 0.018,
+                includeAdmin: true,
+            });
+            this.animateMeterFills(".settings-page .settings-mini-bars span, .settings-page .settings-mini-score span", {
+                duration: 0.48,
+                stagger: 0.026,
+                includeAdmin: true,
+            });
+        },
+        animateCourseMeters() {
+            if (this.view !== "course") return;
+            this.animateMeterFills(".course-player-page .progress-track span, .course-player-page .course-outline-progress span, .course-player-page .course-home-progress span", {
+                duration: 0.46,
+                stagger: 0.02,
+            });
+        },
+        animateTestMeters() {
+            if (this.view !== "test") return;
+            this.animateMeterFills(".test-page .test-progress span", {
+                duration: 0.34,
+                stagger: 0,
+            });
+        },
         animateScopedTargets(selector, options = {}) {
             this.$nextTick(() => {
                 if (!this.motionEnabled()) return;
                 const targets = Array.from(this.motionDomRoot().querySelectorAll(selector))
                     .filter((element, index, list) => list.indexOf(element) === index)
-                    .filter((element) => !this.isAdminSurface(element));
+                    .filter((element) => options.includeAdmin || !this.isAdminSurface(element));
                 if (!targets.length) return;
                 window.gsap.killTweensOf(targets);
                 window.gsap.fromTo(targets, {
@@ -2538,12 +2629,41 @@ createApp({
                 });
             });
         },
+        animateAdminWorkspaceChange() {
+            if (this.view !== "admin") return;
+            this.animateScopedTargets([
+                ".admin-main .admin-content > article",
+                ".admin-main .course-builder-tab-panel",
+                ".admin-main .admin-record-detail",
+                ".admin-main .admin-data-panel",
+                ".admin-main .course-learners-summary > div",
+                ".admin-main .course-learner-row",
+                ".admin-main .admin-catalog-item.active",
+            ].join(","), {
+                y: 5,
+                duration: 0.2,
+                stagger: 0.012,
+                ease: "power2.out",
+                includeAdmin: true,
+            });
+        },
+        animateAdminPreviewFocus() {
+            if (this.view !== "admin") return;
+            this.animateScopedTargets(".admin-main .course-preview-card, .admin-main .course-preview-panel, .admin-main .course-preview-body, .admin-main .course-preview-editable", {
+                y: 4,
+                duration: 0.18,
+                stagger: 0.01,
+                ease: "power2.out",
+                includeAdmin: true,
+            });
+        },
         animateCourseBlockChange() {
             this.animateScopedTargets(".course-player-page .course-block-panel > *", {
                 y: 12,
                 duration: 0.32,
                 stagger: 0.026,
             });
+            this.animateCourseMeters();
         },
         animateTestQuestionChange() {
             this.animateScopedTargets(".test-page .test-question-card", {

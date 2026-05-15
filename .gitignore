@@ -33,6 +33,20 @@ tmp-*
 pip_cache/
 *.log
 
+# Local-only docs and abandoned helper code
+*.md
+!README.md
+scripts/check_local_login.py
+scripts/seed_*.py
+static/style.css
+templates/admin.html
+templates/admin_user.html
+templates/base.html
+templates/dashboard.html
+templates/login.html
+templates/profile.html
+templates/test.html
+
 # Local environment files
 .env
 .env.*

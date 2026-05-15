@@ -41,7 +41,7 @@
                     </button>
                     <button v-if="isAdmin" class="nav-btn" :class="{active: view==='admin'}" @click="setView('admin')">
                         <i class="bi bi-sliders2 icon" aria-hidden="true"></i>
-                        <span>Administration</span>
+                        <span>Studio</span>
                     </button>
                     <div class="profile-menu-wrap">
                         <button
@@ -850,15 +850,17 @@
 
                 <section v-else-if="view==='test'" class="test-page">
                     <article v-if="testSession.result" class="panel test-result-panel">
-                        <div class="test-result-mark" :class="resultChipClass(testSession.result)">
-                            <i :class="['bi', testSession.result.passed ? 'bi-check-lg' : (testSession.result.abandoned ? 'bi-box-arrow-right' : 'bi-x-lg')]" aria-hidden="true"></i>
-                        </div>
-                        <div>
-                            <span class="section-kicker">Completed</span>
-                            <h1>{{ resultStatusText(testSession.result) }}</h1>
-                            <p class="muted">
-                                {{ scoreLabel(testSession.result) }} - {{ Number(testSession.result.success_percent).toFixed(2) }}%
-                            </p>
+                        <div class="test-result-summary">
+                            <div class="test-result-mark" :class="resultChipClass(testSession.result)">
+                                <i :class="['bi', testSession.result.passed ? 'bi-check-lg' : (testSession.result.abandoned ? 'bi-box-arrow-right' : 'bi-x-lg')]" aria-hidden="true"></i>
+                            </div>
+                            <div class="test-result-copy">
+                                <span class="section-kicker">Completed</span>
+                                <h1>{{ resultStatusText(testSession.result) }}</h1>
+                                <p class="muted">
+                                    {{ scoreLabel(testSession.result) }} - {{ Number(testSession.result.success_percent).toFixed(2) }}%
+                                </p>
+                            </div>
                             <div class="test-result-actions">
                                 <button class="btn primary" type="button" @click="setView('dashboard')">Tests</button>
                                 <button v-if="testSession.result.review_available !== false" class="btn secondary" type="button" @click="loadAttemptReview(testSession.result.attempt_id)" :disabled="attemptReview.loading">
@@ -868,23 +870,43 @@
                                     Retake
                                 </button>
                             </div>
+                        </div>
+                        <div>
                             <div v-if="attemptReview.data" class="attempt-review-block">
                                 <div v-if="attemptReview.data.summary_only" class="empty small">This older attempt has summary data only.</div>
                                 <template v-else>
                                     <div v-if="attemptReview.data.sections.length" class="review-section-grid">
                                         <div v-for="section in attemptReview.data.sections" :key="section.title" class="review-section-row">
-                                            <strong>{{ section.title }}</strong>
+                                            <div>
+                                                <strong>{{ section.title }}</strong>
+                                                <span>{{ section.score }}/{{ section.max_score }} pts</span>
+                                            </div>
                                             <span>{{ section.answered }}/{{ section.total }} answered</span>
-                                            <span>{{ section.score }}/{{ section.max_score }} pts</span>
                                         </div>
                                     </div>
                                     <div v-if="attemptReview.data.wrong_answers.length" class="review-answer-list">
                                         <div v-for="answer in attemptReview.data.wrong_answers" :key="`${answer.question_version_id}-${answer.display_order}`" class="review-answer-row">
-                                            <strong>{{ answer.section_title }}</strong>
-                                            <p>{{ answer.question_text }}</p>
-                                            <span class="small muted">Selected: {{ Array.isArray(answer.selected_answer.text) ? answer.selected_answer.text.join(', ') : answer.selected_answer.text || '-' }}</span>
-                                            <span v-if="answer.correct_answer" class="small muted">Correct: {{ Array.isArray(answer.correct_answer.text) ? answer.correct_answer.text.join(', ') : (answer.correct_answer.accepted_answers || []).join(', ') }}</span>
-                                            <span v-if="answer.time_spent_seconds !== null" class="small muted">Time: {{ answer.time_spent_seconds }}s</span>
+                                            <div class="review-answer-section">
+                                                <strong>{{ answer.section_title }}</strong>
+                                                <span>{{ reviewAnswerScoreLabel(answer) }}</span>
+                                            </div>
+                                            <div class="review-answer-detail">
+                                                <p>{{ answer.question_text }}</p>
+                                                <dl class="review-answer-meta">
+                                                    <div>
+                                                        <dt>Selected</dt>
+                                                        <dd>{{ reviewAnswerText(answer.selected_answer) }}</dd>
+                                                    </div>
+                                                    <div v-if="answer.correct_answer">
+                                                        <dt>Correct</dt>
+                                                        <dd>{{ reviewAnswerText(answer.correct_answer) }}</dd>
+                                                    </div>
+                                                    <div v-if="answer.time_spent_seconds !== null">
+                                                        <dt>Time</dt>
+                                                        <dd>{{ answer.time_spent_seconds }}s</dd>
+                                                    </div>
+                                                </dl>
+                                            </div>
                                         </div>
                                     </div>
                                     <div v-else class="empty small">No wrong answers recorded.</div>
@@ -2103,6 +2125,17 @@
                                 <i class="bi bi-pencil-square icon" aria-hidden="true"></i>
                             </button>
                             <button
+                                v-if="admin.activeTab === 'tests' || admin.activeTab === 'courses'"
+                                class="admin-catalog-action-btn"
+                                type="button"
+                                @click="openAccessModal(admin.activeTab === 'courses' ? 'course' : 'assessment')"
+                                :disabled="busy || (admin.activeTab === 'courses' ? !canManageAccessTarget('course', activeAdminCourse) : !canManageAccessTarget('assessment', activeAdminTestConfig))"
+                                aria-label="Manage access"
+                                title="Manage access"
+                            >
+                                <i class="bi bi-shield-lock icon" aria-hidden="true"></i>
+                            </button>
+                            <button
                                 class="admin-catalog-action-btn danger"
                                 type="button"
                                 @click="admin.activeTab === 'tests' ? requestDeleteAdminTest() : (admin.activeTab === 'courses' ? deleteCourse(activeAdminCourse) : requestDeleteAdminUser())"
@@ -2129,6 +2162,15 @@
                                         <span>{{ course.chapter_count }} chapters</span>
                                         <span>{{ course.block_count }} items</span>
                                         <span>{{ course.xp_reward }} XP</span>
+                                    </span>
+                                    <span class="content-source-badges" aria-label="Course source">
+                                        <span
+                                            v-for="badge in contentSourceBadges(course)"
+                                            :key="`course-badge-${course.id}-${badge.label}`"
+                                            :class="['source-badge', badge.kind]"
+                                        >
+                                            {{ badge.label }}
+                                        </span>
                                     </span>
                                     <span :class="['admin-state-badge', course.status === 'published' ? 'active' : 'inactive']">
                                         {{ course.status }}
@@ -2177,6 +2219,15 @@
                                     <span>{{ Number(cfg.passing_percent).toFixed(0) }}% pass</span>
                                     <span>{{ cfg.questions_per_attempt || cfg.question_count }}/{{ cfg.question_count }} questions</span>
                                     <span>{{ cfg.max_cheat_violations }} penalty</span>
+                                </span>
+                                <span class="content-source-badges" aria-label="Assessment source">
+                                    <span
+                                        v-for="badge in contentSourceBadges(cfg)"
+                                        :key="`test-badge-${cfg.id}-${badge.label}`"
+                                        :class="['source-badge', badge.kind]"
+                                    >
+                                        {{ badge.label }}
+                                    </span>
                                 </span>
                                 <span :class="['admin-state-badge', cfg.status === 'active' ? 'active' : 'inactive']">
                                     {{ cfg.status || (cfg.is_active ? 'active' : 'inactive') }}
@@ -2232,6 +2283,15 @@
                                                 <span class="small muted">
                                                     {{ activeAdminCourseChapters.length }} chapters | {{ activeAdminCourseBlocks.length }} content items | {{ activeAdminCourse.required_block_count || 0 }} required
                                                 </span>
+                                                <span class="content-source-badges">
+                                                    <span
+                                                        v-for="badge in contentSourceBadges(activeAdminCourse)"
+                                                        :key="`active-course-badge-${badge.label}`"
+                                                        :class="['source-badge', badge.kind]"
+                                                    >
+                                                        {{ badge.label }}
+                                                    </span>
+                                                </span>
                                             </div>
                                             <div class="course-overview-actions">
                                                 <button class="btn secondary small" type="button" @click="openCourseOverviewModal" :disabled="busy">
@@ -2245,6 +2305,20 @@
                                                 <button class="btn primary small" type="button" @click="setCourseBuilderTab('content')" :disabled="busy">
                                                     <i class="bi bi-collection-play icon" aria-hidden="true"></i>
                                                     <span>Build Content</span>
+                                                </button>
+                                                <button class="btn secondary small" type="button" @click="publishCourse" :disabled="busy || !activeAdminCourseBlocks.length">
+                                                    <i class="bi bi-upload icon" aria-hidden="true"></i>
+                                                    <span>{{ canPublishCourse(activeAdminCourse) ? 'Publish' : 'Submit' }}</span>
+                                                </button>
+                                                <button
+                                                    v-if="canMarkOfficialContent()"
+                                                    class="btn secondary small"
+                                                    type="button"
+                                                    @click="toggleCourseOfficial(!activeAdminCourse.official)"
+                                                    :disabled="busy"
+                                                >
+                                                    <i class="bi bi-patch-check icon" aria-hidden="true"></i>
+                                                    <span>{{ activeAdminCourse.official ? 'Unmark Official' : 'Mark Official' }}</span>
                                                 </button>
                                             </div>
                                         </div>
@@ -2652,7 +2726,7 @@
                                         </div>
                                         <div class="course-launch-actions">
                                             <button class="btn secondary" type="button" @click="launchCourse('private')" :disabled="busy">Keep Private</button>
-                                            <button class="btn primary" type="button" @click="launchCourse('public')" :disabled="busy">Make Public</button>
+                                            <button class="btn primary" type="button" @click="launchCourse('public')" :disabled="busy">{{ canPublishCourse(activeAdminCourse) ? 'Make Public' : 'Submit Approval' }}</button>
                                             <button class="btn secondary" type="button" @click="launchCourse('assignment_only')" :disabled="busy">Assign Learners</button>
                                             <button class="btn danger" type="button" @click="archiveCourse" :disabled="busy">Archive</button>
                                         </div>
@@ -2710,43 +2784,84 @@
                                 </div>
 
                                 <div v-else-if="admin.courseBuilderTab === 'learners'" class="course-builder-tab-panel course-learners-panel">
-                                    <div class="section-head compact-head">
+                                    <div class="course-learners-head">
                                         <div>
                                             <h3>Learners</h3>
-                                            <span class="small muted">{{ admin.courseLearners.length }} records</span>
+                                            <span class="small muted">Enrollment, progress, deadlines, and recent learner activity.</span>
                                         </div>
                                         <div class="admin-test-menu">
-                                            <button class="btn secondary tiny" type="button" @click="refreshCourseLearners" :disabled="busy">Refresh</button>
-                                            <button class="btn secondary tiny" type="button" @click="exportCourseLearners" :disabled="busy || !activeAdminCourse">Export</button>
+                                            <button class="btn secondary tiny" type="button" @click="refreshCourseLearners" :disabled="busy">
+                                                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                                                <span>Refresh</span>
+                                            </button>
+                                            <button class="btn secondary tiny" type="button" @click="exportCourseLearners" :disabled="busy || !activeAdminCourse">
+                                                <i class="bi bi-download" aria-hidden="true"></i>
+                                                <span>Export</span>
+                                            </button>
                                         </div>
                                     </div>
-                                    <div v-if="!admin.courseLearners.length" class="empty small">No learner activity or recipients yet.</div>
-                                    <div v-else class="admin-table-scroll">
-                                        <table class="admin-table">
-                                            <thead>
-                                                <tr>
-                                                    <th>Learner</th>
-                                                    <th>Status</th>
-                                                    <th>Progress</th>
-                                                    <th>Source</th>
-                                                    <th>Deadline</th>
-                                                    <th>Last Activity</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <tr v-for="learner in admin.courseLearners" :key="learner.user_id">
-                                                    <td>
-                                                        <strong>{{ learner.username }}</strong>
-                                                        <div class="small muted">{{ learner.email }}</div>
-                                                    </td>
-                                                    <td>{{ learner.overdue ? 'overdue' : learner.status }}</td>
-                                                    <td>{{ Number(learner.percent_complete || 0).toFixed(0) }}%</td>
-                                                    <td>{{ learner.enrollment_source || '-' }}</td>
-                                                    <td>{{ formatDate(learner.deadline_at) }}</td>
-                                                    <td>{{ formatDate(learner.last_activity_at || learner.started_at) }}</td>
-                                                </tr>
-                                            </tbody>
-                                        </table>
+
+                                    <div class="course-learners-summary">
+                                        <div>
+                                            <strong>{{ courseLearnerSummary().total }}</strong>
+                                            <span>Learners</span>
+                                        </div>
+                                        <div>
+                                            <strong>{{ courseLearnerSummary().averageProgress }}%</strong>
+                                            <span>Average Progress</span>
+                                        </div>
+                                        <div>
+                                            <strong>{{ courseLearnerSummary().completed }}</strong>
+                                            <span>Completed</span>
+                                        </div>
+                                        <div>
+                                            <strong>{{ courseLearnerSummary().overdue }}</strong>
+                                            <span>Overdue</span>
+                                        </div>
+                                    </div>
+
+                                    <div v-if="!admin.courseLearners.length" class="course-learners-empty">
+                                        <i class="bi bi-people" aria-hidden="true"></i>
+                                        <div>
+                                            <h3>No learners yet</h3>
+                                            <p class="muted">Assign this course to users or groups, or publish it publicly so learner activity can appear here.</p>
+                                        </div>
+                                        <button class="btn primary small" type="button" @click="setCourseBuilderTab('access')" :disabled="busy">Assign Learners</button>
+                                    </div>
+
+                                    <div v-else class="course-learner-list">
+                                        <article v-for="learner in admin.courseLearners" :key="learner.user_id" class="course-learner-row">
+                                            <div class="course-learner-person">
+                                                <span class="avatar course-learner-avatar" :style="avatarStyle(learner.username)" aria-hidden="true">{{ userInitials(learner.username) }}</span>
+                                                <span>
+                                                    <strong>{{ learner.username }}</strong>
+                                                    <small>{{ learner.email }}</small>
+                                                </span>
+                                            </div>
+                                            <div class="course-learner-progress">
+                                                <div>
+                                                    <strong>{{ Number(learner.percent_complete || 0).toFixed(0) }}%</strong>
+                                                    <span :class="['course-learner-status', courseLearnerStatusClass(learner)]">{{ courseLearnerStatusLabel(learner) }}</span>
+                                                </div>
+                                                <div class="course-learner-progressbar" aria-hidden="true">
+                                                    <span :style="{ width: `${Math.min(Math.max(Number(learner.percent_complete) || 0, 0), 100)}%` }"></span>
+                                                </div>
+                                            </div>
+                                            <div class="course-learner-meta">
+                                                <span>
+                                                    <small>Source</small>
+                                                    <strong>{{ courseLearnerSourceLabel(learner.enrollment_source) }}</strong>
+                                                </span>
+                                                <span>
+                                                    <small>Deadline</small>
+                                                    <strong>{{ learner.deadline_at ? formatDate(learner.deadline_at) : '-' }}</strong>
+                                                </span>
+                                                <span>
+                                                    <small>Last Activity</small>
+                                                    <strong>{{ courseLearnerActivityLabel(learner) }}</strong>
+                                                </span>
+                                            </div>
+                                        </article>
                                     </div>
                                 </div>
 
@@ -3293,6 +3408,15 @@
                                 <div class="section-head">
                                     <div>
                                         <h2>{{ activeAdminTestConfig.topic_name }} - {{ activeAdminTestConfig.level_name }}</h2>
+                                        <span class="content-source-badges">
+                                            <span
+                                                v-for="badge in contentSourceBadges(activeAdminTestConfig)"
+                                                :key="`active-test-badge-${badge.label}`"
+                                                :class="['source-badge', badge.kind]"
+                                            >
+                                                {{ badge.label }}
+                                            </span>
+                                        </span>
                                     </div>
                                     <div class="admin-test-card-actions">
                                             <button class="btn secondary small" type="button" @click="openAddSectionModal(activeAdminTestConfig)" :disabled="busy" aria-label="Add section" title="Add section">
@@ -3305,7 +3429,19 @@
                                             </button>
                                             <button class="btn secondary small" type="button" @click="publishAdminTest" :disabled="busy || !activeAdminTestQuestions.length" aria-label="Publish assessment" title="Publish assessment">
                                                 <i class="bi bi-upload icon" aria-hidden="true"></i>
-                                                <span>Publish</span>
+                                                <span>{{ canPublishAssessment(activeAdminTestConfig) ? 'Publish' : 'Submit' }}</span>
+                                            </button>
+                                            <button
+                                                v-if="canMarkOfficialContent()"
+                                                class="btn secondary small"
+                                                type="button"
+                                                @click="toggleAdminTestOfficial(!activeAdminTestConfig.official)"
+                                                :disabled="busy"
+                                                aria-label="Toggle official label"
+                                                title="Toggle official label"
+                                            >
+                                                <i class="bi bi-patch-check icon" aria-hidden="true"></i>
+                                                <span>{{ activeAdminTestConfig.official ? 'Unmark Official' : 'Mark Official' }}</span>
                                             </button>
                                             <button class="btn secondary small" type="button" @click="openCsvImport" :disabled="busy" aria-label="Import questions" title="Import questions">
                                                 <i class="bi bi-filetype-csv icon" aria-hidden="true"></i>
@@ -3802,7 +3938,6 @@
                                     <h2 v-else>Select a User</h2>
                                     <div v-if="admin.selectedUserStats" class="small muted">
                                         {{ admin.selectedUserStats.user.email }} |
-                                        {{ roleLabel(admin.selectedUserStats.user.role) }} |
                                         {{ admin.selectedUserStats.user.is_active ? 'active' : 'inactive' }}
                                     </div>
                                 </div>
@@ -4411,13 +4546,6 @@
                                     <input v-model="admin.createUser.password" type="password" placeholder="Minimum 8 characters">
                                 </label>
                                 <label class="admin-field">
-                                    <span>Role</span>
-                                    <select v-model="admin.createUser.role">
-                                        <option value="user">User</option>
-                                        <option v-if="me.role === 'super_admin'" value="admin">Admin</option>
-                                    </select>
-                                </label>
-                                <label class="admin-field">
                                     <span>Starting Credits</span>
                                     <input v-model.number="admin.createUser.credits" type="number" min="0" placeholder="0">
                                 </label>
@@ -4458,13 +4586,6 @@
                                     <input v-model.trim="admin.editUser.email" placeholder="Email">
                                 </label>
                                 <label class="admin-field">
-                                    <span>Role</span>
-                                    <select v-model="admin.editUser.role" :disabled="admin.selectedUserStats.user.role === 'super_admin'">
-                                        <option value="user">User</option>
-                                        <option v-if="me.role === 'super_admin'" value="admin">Admin</option>
-                                    </select>
-                                </label>
-                                <label class="admin-field">
                                     <span>Total Credits</span>
                                     <input v-model.number="admin.editUser.credits" type="number" min="0" placeholder="Total credits">
                                 </label>
@@ -4495,6 +4616,70 @@
                             </div>
 
                             <div v-else class="empty small">Select a user before editing.</div>
+                        </article>
+                    </div>
+
+                    <div v-if="admin.access.modalOpen" class="admin-modal-backdrop">
+                        <article class="admin-modal liquid-modal access-modal" role="dialog" aria-modal="true" aria-labelledby="access-modal-title">
+                            <div class="section-head admin-modal-head">
+                                <div>
+                                    <h3 id="access-modal-title">{{ activeAccessModalTitle }}</h3>
+                                    <span class="small muted">{{ activeAccessGrants.length }} grants</span>
+                                </div>
+                                <button class="admin-close-btn" type="button" @click="closeAccessModal" aria-label="Close">
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                </button>
+                            </div>
+
+                            <div class="access-modal-body">
+                                <div class="access-grant-form modal-access-grant-form">
+                                    <label class="admin-field">
+                                        <span>User</span>
+                                        <select v-if="admin.access.mode === 'course'" v-model.number="admin.access.courseGrantForm.user_id" :disabled="busy || !sortedAccessUsers.length">
+                                            <option value="">Select user</option>
+                                            <option v-for="user in sortedAccessUsers" :key="`course-access-user-${user.id}`" :value="user.id">
+                                                {{ user.username }} - {{ user.email }}
+                                            </option>
+                                        </select>
+                                        <select v-else v-model.number="admin.access.testGrantForm.user_id" :disabled="busy || !sortedAccessUsers.length">
+                                            <option value="">Select user</option>
+                                            <option v-for="user in sortedAccessUsers" :key="`assessment-access-user-${user.id}`" :value="user.id">
+                                                {{ user.username }} - {{ user.email }}
+                                            </option>
+                                        </select>
+                                    </label>
+                                    <label class="admin-field">
+                                        <span>Permission</span>
+                                        <select v-if="admin.access.mode === 'course'" v-model="admin.access.courseGrantForm.permission" :disabled="busy">
+                                            <option v-for="permission in courseGrantPermissionOptions" :key="`course-modal-perm-${permission}`" :value="permission">
+                                                {{ displayPermission(permission) }}
+                                            </option>
+                                        </select>
+                                        <select v-else v-model="admin.access.testGrantForm.permission" :disabled="busy">
+                                            <option v-for="permission in assessmentGrantPermissionOptions" :key="`assessment-modal-perm-${permission}`" :value="permission">
+                                                {{ displayPermission(permission) }}
+                                            </option>
+                                        </select>
+                                    </label>
+                                    <button class="btn primary" type="button" @click="grantActiveAccess" :disabled="busy || !sortedAccessUsers.length">
+                                        Grant
+                                    </button>
+                                </div>
+
+                                <div v-if="!sortedAccessUsers.length" class="empty small">No selectable users available.</div>
+                                <div v-if="!activeAccessGrants.length" class="empty small">No scoped grants visible.</div>
+                                <div v-else class="access-grant-list">
+                                    <div v-for="grant in activeAccessGrants" :key="`active-access-grant-${grant.id}`" class="access-grant-row">
+                                        <span>
+                                            <strong>{{ grant.username || `User #${grant.user_id}` }}</strong>
+                                            <small>{{ displayPermission(grant.permission) }}</small>
+                                        </span>
+                                        <button class="btn secondary tiny" type="button" @click="revokeAccessGrant(grant, admin.access.mode === 'course' ? 'course' : 'assessment')" :disabled="busy">
+                                            Revoke
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
                         </article>
                     </div>
 

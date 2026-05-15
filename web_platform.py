@@ -380,8 +380,8 @@ def api_request(
 def require_admin(request: Request):
     token = require_token(request)
     me = api_request(token, "GET", "/auth/me")
-    if me["role"] not in {"admin", "super_admin"}:
-        raise HTTPException(status_code=403, detail="Admin access required.")
+    if not me.get("can_use_studio"):
+        raise HTTPException(status_code=403, detail="Studio access required.")
     return token, me
 
 
@@ -675,13 +675,21 @@ def webapi_unfollow(request: Request, target_user_id: int):
 @app.get("/webapi/admin/overview")
 def webapi_admin_overview(request: Request):
     token, _ = require_admin(request)
-    users = api_request(token, "GET", "/admin/users")
-    test_configs = api_request(token, "GET", "/admin/test-configs")
-    courses = api_request(token, "GET", "/admin/courses")
-    sections = api_request(token, "GET", "/admin/test-sections")
-    assignments = api_request(token, "GET", "/admin/assignments")
-    learning_assignments = api_request(token, "GET", "/admin/learning-assignments")
-    groups = api_request(token, "GET", "/admin/groups")
+    def optional(path: str) -> list[dict[str, Any]]:
+        try:
+            return api_request(token, "GET", path)
+        except HTTPException as error:
+            if error.status_code == 403:
+                return []
+            raise
+
+    users = optional("/admin/users")
+    test_configs = optional("/admin/test-configs")
+    courses = optional("/admin/courses")
+    sections = optional("/admin/test-sections")
+    assignments = optional("/admin/assignments")
+    learning_assignments = optional("/admin/learning-assignments")
+    groups = optional("/admin/groups")
     try:
         questions = api_request(token, "GET", "/admin/questions")
     except HTTPException:
@@ -705,10 +713,76 @@ def webapi_admin_question_analytics(request: Request, test_config_id: int | None
     return api_request(token, "GET", f"/admin/question-analytics{suffix}")
 
 
+@app.get("/webapi/access/grants")
+def webapi_access_grants(request: Request, scope_type: str = "site", scope_id: int | None = None):
+    token = require_token(request)
+    suffix = f"?scope_type={quote(scope_type)}"
+    if scope_id is not None:
+        suffix += f"&scope_id={scope_id}"
+    return api_request(token, "GET", f"/access/grants{suffix}")
+
+
+@app.get("/webapi/access/users")
+def webapi_access_users(request: Request, scope_type: str = "site", scope_id: int | None = None):
+    token = require_token(request)
+    suffix = f"?scope_type={quote(scope_type)}"
+    if scope_id is not None:
+        suffix += f"&scope_id={scope_id}"
+    return api_request(token, "GET", f"/access/users{suffix}")
+
+
+@app.post("/webapi/access/grants")
+def webapi_create_access_grant(request: Request, payload: dict[str, Any]):
+    token = require_token(request)
+    return api_request(token, "POST", "/access/grants", json=payload)
+
+
+@app.delete("/webapi/access/grants/{grant_id}")
+def webapi_delete_access_grant(request: Request, grant_id: int):
+    token = require_token(request)
+    return api_request(token, "DELETE", f"/access/grants/{grant_id}")
+
+
+@app.get("/webapi/access/requests")
+def webapi_access_requests(request: Request):
+    token = require_token(request)
+    return api_request(token, "GET", "/access/requests")
+
+
+@app.post("/webapi/access/requests")
+def webapi_create_access_request(request: Request, payload: dict[str, Any]):
+    token = require_token(request)
+    return api_request(token, "POST", "/access/requests", json=payload)
+
+
+@app.patch("/webapi/access/requests/{request_id}")
+def webapi_review_access_request(request: Request, request_id: int, payload: dict[str, Any]):
+    token = require_token(request)
+    return api_request(token, "PATCH", f"/access/requests/{request_id}", json=payload)
+
+
 @app.post("/webapi/admin/test-configs/{test_config_id}/publish")
 def webapi_admin_publish_config(request: Request, test_config_id: int):
     token, _ = require_admin(request)
     return api_request(token, "POST", f"/admin/test-configs/{test_config_id}/publish")
+
+
+@app.post("/webapi/admin/test-configs/{test_config_id}/submit-approval")
+def webapi_admin_submit_config_approval(request: Request, test_config_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/test-configs/{test_config_id}/submit-approval")
+
+
+@app.post("/webapi/admin/test-configs/{test_config_id}/approval")
+def webapi_admin_review_config_approval(request: Request, test_config_id: int, payload: dict[str, Any]):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/test-configs/{test_config_id}/approval", json=payload)
+
+
+@app.post("/webapi/admin/test-configs/{test_config_id}/official")
+def webapi_admin_mark_config_official(request: Request, test_config_id: int, payload: dict[str, Any]):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/test-configs/{test_config_id}/official", json=payload)
 
 
 @app.get("/webapi/attempts/{attempt_id}/review")
@@ -1025,6 +1099,24 @@ def webapi_admin_update_course(request: Request, course_id: int, payload: Course
 def webapi_admin_publish_course(request: Request, course_id: int):
     token, _ = require_admin(request)
     return api_request(token, "POST", f"/admin/courses/{course_id}/publish")
+
+
+@app.post("/webapi/admin/courses/{course_id}/submit-approval")
+def webapi_admin_submit_course_approval(request: Request, course_id: int):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/courses/{course_id}/submit-approval")
+
+
+@app.post("/webapi/admin/courses/{course_id}/approval")
+def webapi_admin_review_course_approval(request: Request, course_id: int, payload: dict[str, Any]):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/courses/{course_id}/approval", json=payload)
+
+
+@app.post("/webapi/admin/courses/{course_id}/official")
+def webapi_admin_mark_course_official(request: Request, course_id: int, payload: dict[str, Any]):
+    token, _ = require_admin(request)
+    return api_request(token, "POST", f"/admin/courses/{course_id}/official", json=payload)
 
 
 @app.get("/webapi/admin/courses/{course_id}/readiness")

@@ -175,6 +175,33 @@ class UserRole(str, Enum):
     USER = "user"
 
 
+class AccessScopeType(str, Enum):
+    SITE = "site"
+    COURSE = "course"
+    ASSESSMENT = "assessment"
+    GROUP = "group"
+
+
+class AccessRequestStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CANCELED = "canceled"
+
+
+class ContentOrigin(str, Enum):
+    OFFICIAL = "official"
+    USER_CREATED = "user_created"
+
+
+class ContentApprovalStatus(str, Enum):
+    DRAFT = "draft"
+    PENDING_APPROVAL = "pending_approval"
+    REJECTED = "rejected"
+    PUBLISHED = "published"
+    CHANGES_PENDING = "changes_pending"
+
+
 class AttemptStatus(str, Enum):
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
@@ -325,6 +352,43 @@ class User(Base):
     awards: Mapped[list["Award"]] = relationship(back_populates="user")
 
 
+class AccessGrant(Base):
+    __tablename__ = "access_grants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    permission: Mapped[str] = mapped_column(String(80), index=True)
+    scope_type: Mapped[str] = mapped_column(String(30), default=AccessScopeType.SITE.value, index=True)
+    scope_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    granted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+    granted_by: Mapped[User | None] = relationship(foreign_keys=[granted_by_id])
+
+
+class AccessRequest(Base):
+    __tablename__ = "access_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    requester_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    target_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    permissions_json: Mapped[str] = mapped_column(Text, default="[]")
+    scope_type: Mapped[str] = mapped_column(String(30), index=True)
+    scope_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default=AccessRequestStatus.PENDING.value, index=True)
+    reviewed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    reviewed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+    requester: Mapped[User] = relationship(foreign_keys=[requester_id])
+    target_user: Mapped[User] = relationship(foreign_keys=[target_user_id])
+    reviewed_by: Mapped[User | None] = relationship(foreign_keys=[reviewed_by_id])
+
+
 class TestConfig(Base):
     __tablename__ = "test_configs"
 
@@ -342,6 +406,17 @@ class TestConfig(Base):
         ForeignKey("test_versions.id", use_alter=True, name="fk_test_configs_published_version_id"),
         nullable=True,
     )
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    content_origin: Mapped[str] = mapped_column(String(30), default=ContentOrigin.OFFICIAL.value, index=True)
+    approval_status: Mapped[str] = mapped_column(String(30), default=ContentApprovalStatus.DRAFT.value, index=True)
+    submitted_for_approval_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    rejected_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    rejected_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    rejection_note: Mapped[str] = mapped_column(Text, default="")
+    official_verified_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    official_verified_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     review_show_section_breakdown: Mapped[bool] = mapped_column(Boolean, default=True)
     review_show_wrong_answers: Mapped[bool] = mapped_column(Boolean, default=True)
     review_show_correct_answers: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -371,6 +446,9 @@ class TestConfig(Base):
         foreign_keys=[published_version_id],
         post_update=True,
     )
+    created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id])
+    approved_by: Mapped[User | None] = relationship(foreign_keys=[approved_by_id])
+    official_verified_by: Mapped[User | None] = relationship(foreign_keys=[official_verified_by_id])
 
 
 class TestSection(Base):
@@ -668,10 +746,25 @@ class Course(Base):
     badge_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     strict_media: Mapped[bool] = mapped_column(Boolean, default=False)
     max_media_violations: Mapped[int] = mapped_column(Integer, default=3)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    content_origin: Mapped[str] = mapped_column(String(30), default=ContentOrigin.OFFICIAL.value, index=True)
+    approval_status: Mapped[str] = mapped_column(String(30), default=ContentApprovalStatus.DRAFT.value, index=True)
+    submitted_for_approval_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    rejected_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    rejected_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    rejection_note: Mapped[str] = mapped_column(Text, default="")
+    official_verified_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    official_verified_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_revision_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     published_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
+    created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id])
+    approved_by: Mapped[User | None] = relationship(foreign_keys=[approved_by_id])
+    official_verified_by: Mapped[User | None] = relationship(foreign_keys=[official_verified_by_id])
     chapters: Mapped[list["CourseChapter"]] = relationship(
         back_populates="course",
         cascade="all,delete",
@@ -749,6 +842,24 @@ class CourseBlock(Base):
     section: Mapped[CourseSection] = relationship(back_populates="blocks")
     asset: Mapped[Asset | None] = relationship()
     test_config: Mapped[TestConfig | None] = relationship()
+
+
+class CourseRevision(Base):
+    __tablename__ = "course_revisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    revision_number: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(30), default=ContentApprovalStatus.PUBLISHED.value, index=True)
+    snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+    course: Mapped[Course] = relationship()
+    created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id])
+    approved_by: Mapped[User | None] = relationship(foreign_keys=[approved_by_id])
 
 
 class CourseProgress(Base):
@@ -2212,6 +2323,65 @@ class BootstrapSuperAdminIn(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class AccessGrantOut(BaseModel):
+    id: int
+    user_id: int
+    username: str | None = None
+    permission: str
+    scope_type: AccessScopeType
+    scope_id: int | None = None
+    granted_by_id: int | None = None
+    expires_at: dt.datetime | None = None
+    created_at: dt.datetime
+
+
+class AccessGrantCreateIn(BaseModel):
+    user_id: int
+    permission: str = Field(min_length=1, max_length=80)
+    scope_type: AccessScopeType
+    scope_id: int | None = None
+    expires_at: dt.datetime | None = None
+
+
+class AccessRequestCreateIn(BaseModel):
+    target_user_id: int | None = None
+    permissions: list[str] = Field(default_factory=list, min_length=1, max_length=20)
+    scope_type: AccessScopeType
+    scope_id: int | None = None
+    reason: str = Field(default="", max_length=2000)
+
+
+class AccessRequestReviewIn(BaseModel):
+    approved: bool
+    decision_note: str = Field(default="", max_length=2000)
+
+
+class AccessRequestOut(BaseModel):
+    id: int
+    requester_id: int
+    requester_username: str | None = None
+    target_user_id: int
+    target_username: str | None = None
+    permissions: list[str]
+    scope_type: AccessScopeType
+    scope_id: int | None = None
+    reason: str = ""
+    status: AccessRequestStatus
+    reviewed_by_id: int | None = None
+    decision_note: str = ""
+    created_at: dt.datetime
+    reviewed_at: dt.datetime | None = None
+
+
+class OfficialContentIn(BaseModel):
+    official: bool = True
+
+
+class ApprovalDecisionIn(BaseModel):
+    approved: bool
+    decision_note: str = Field(default="", max_length=2000)
+
+
 class UserCreateIn(BaseModel):
     username: str = Field(min_length=3, max_length=120)
     email: EmailStr
@@ -2271,6 +2441,11 @@ class UserOut(BaseModel):
     public_profile_show_weekly: bool = True
     public_profile_show_email: bool = False
     public_profile_show_role: bool = True
+    access_grants: list[AccessGrantOut] = Field(default_factory=list)
+    site_permissions: list[str] = Field(default_factory=list)
+    can_create_courses: bool = True
+    can_create_assessments: bool = True
+    can_use_studio: bool = False
 
 
 class CreditUpdateIn(BaseModel):
@@ -2324,6 +2499,13 @@ class TestConfigOut(BaseModel):
     badge_threshold_percent: float = 90.0
     badge_asset: str | None = None
     assessment_visibility: AssessmentVisibility = AssessmentVisibility.PUBLIC
+    created_by_id: int | None = None
+    created_by_username: str | None = None
+    content_origin: ContentOrigin = ContentOrigin.OFFICIAL
+    approval_status: ContentApprovalStatus = ContentApprovalStatus.DRAFT
+    official: bool = False
+    official_verified_by_id: int | None = None
+    official_verified_at: dt.datetime | None = None
 
 
 class QuestionCreateIn(BaseModel):
@@ -3008,6 +3190,14 @@ class CourseOut(BaseModel):
     section_count: int = 0
     block_count: int = 0
     required_block_count: int = 0
+    created_by_id: int | None = None
+    created_by_username: str | None = None
+    content_origin: ContentOrigin = ContentOrigin.OFFICIAL
+    approval_status: ContentApprovalStatus = ContentApprovalStatus.DRAFT
+    official: bool = False
+    official_verified_by_id: int | None = None
+    official_verified_at: dt.datetime | None = None
+    approved_revision_id: int | None = None
     progress: CourseProgressOut | None = None
     chapters: list[CourseChapterOut] = Field(default_factory=list)
 
@@ -3216,6 +3406,304 @@ class CourseAuthoringSuggestionOut(BaseModel):
     course: dict = Field(default_factory=dict)
     modules: list[dict] = Field(default_factory=list)
     assessments: list[dict] = Field(default_factory=list)
+
+
+SITE_SCOPE_ID: int | None = None
+ALL_PERMISSIONS = {
+    "access.manage",
+    "access.request.review",
+    "content.mark_official",
+    "course.create",
+    "course.view_admin",
+    "course.edit",
+    "course.submit_for_approval",
+    "course.approve_publish",
+    "course.publish",
+    "course.view_results",
+    "course.delete",
+    "assessment.create",
+    "assessment.view_admin",
+    "assessment.edit",
+    "assessment.submit_for_approval",
+    "assessment.approve_publish",
+    "assessment.publish",
+    "assessment.review_attempts",
+    "assessment.grade",
+    "assessment.view_results",
+    "assessment.delete",
+    "user.view",
+    "user.create",
+    "user.update_basic",
+    "report.view",
+    "asset.upload",
+    "audit.view",
+}
+ADMIN_OPERATIONAL_PERMISSIONS = {
+    "access.request.review",
+    "content.mark_official",
+    "course.create",
+    "course.view_admin",
+    "course.approve_publish",
+    "course.publish",
+    "course.view_results",
+    "assessment.create",
+    "assessment.view_admin",
+    "assessment.approve_publish",
+    "assessment.publish",
+    "assessment.review_attempts",
+    "assessment.grade",
+    "assessment.view_results",
+    "user.view",
+    "user.create",
+    "user.update_basic",
+    "report.view",
+    "asset.upload",
+    "audit.view",
+}
+COURSE_CREATOR_PERMISSIONS = {
+    "access.manage",
+    "asset.upload",
+    "course.view_admin",
+    "course.edit",
+    "course.submit_for_approval",
+    "course.view_results",
+    "course.delete",
+}
+ASSESSMENT_CREATOR_PERMISSIONS = {
+    "access.manage",
+    "asset.upload",
+    "assessment.view_admin",
+    "assessment.edit",
+    "assessment.submit_for_approval",
+    "assessment.review_attempts",
+    "assessment.grade",
+    "assessment.view_results",
+    "assessment.delete",
+}
+STUDIO_PERMISSIONS = {
+    "course.view_admin",
+    "course.edit",
+    "course.submit_for_approval",
+    "course.approve_publish",
+    "course.publish",
+    "assessment.view_admin",
+    "assessment.edit",
+    "assessment.submit_for_approval",
+    "assessment.approve_publish",
+    "assessment.publish",
+    "assessment.review_attempts",
+    "assessment.grade",
+    "access.manage",
+    "access.request.review",
+}
+
+
+def clean_permission(value: str) -> str:
+    permission = str(value or "").strip()
+    if permission not in ALL_PERMISSIONS:
+        raise HTTPException(status_code=400, detail=f"Unknown permission: {permission}")
+    return permission
+
+
+def normalize_access_scope(scope_type: AccessScopeType | str, scope_id: int | None = None) -> tuple[str, int | None]:
+    scope_value = scope_type.value if isinstance(scope_type, AccessScopeType) else str(scope_type or "")
+    if scope_value not in {item.value for item in AccessScopeType}:
+        raise HTTPException(status_code=400, detail="Invalid access scope.")
+    if scope_value == AccessScopeType.SITE.value:
+        return scope_value, None
+    if scope_id is None or int(scope_id) <= 0:
+        raise HTTPException(status_code=400, detail=f"{scope_value} access requires a scope id.")
+    return scope_value, int(scope_id)
+
+
+def serialize_access_grant(grant: AccessGrant) -> AccessGrantOut:
+    return AccessGrantOut(
+        id=grant.id,
+        user_id=grant.user_id,
+        username=grant.user.username if grant.user else None,
+        permission=grant.permission,
+        scope_type=AccessScopeType(grant.scope_type),
+        scope_id=grant.scope_id,
+        granted_by_id=grant.granted_by_id,
+        expires_at=grant.expires_at,
+        created_at=grant.created_at,
+    )
+
+
+def serialize_access_request(request: AccessRequest) -> AccessRequestOut:
+    return AccessRequestOut(
+        id=request.id,
+        requester_id=request.requester_id,
+        requester_username=request.requester.username if request.requester else None,
+        target_user_id=request.target_user_id,
+        target_username=request.target_user.username if request.target_user else None,
+        permissions=[str(item) for item in parse_json_list(request.permissions_json) if str(item).strip()],
+        scope_type=AccessScopeType(request.scope_type),
+        scope_id=request.scope_id,
+        reason=request.reason or "",
+        status=AccessRequestStatus(request.status),
+        reviewed_by_id=request.reviewed_by_id,
+        decision_note=request.decision_note or "",
+        created_at=request.created_at,
+        reviewed_at=request.reviewed_at,
+    )
+
+
+def access_grant_is_active(grant: AccessGrant, now: dt.datetime | None = None) -> bool:
+    if grant.expires_at is None:
+        return True
+    return grant.expires_at > (now or dt.datetime.utcnow())
+
+
+def user_access_grants(db: Session, user: User) -> list[AccessGrant]:
+    now = dt.datetime.utcnow()
+    grants = db.scalars(
+        select(AccessGrant)
+        .where(
+            AccessGrant.user_id == user.id,
+            or_(AccessGrant.expires_at.is_(None), AccessGrant.expires_at > now),
+        )
+        .order_by(AccessGrant.scope_type.asc(), AccessGrant.scope_id.asc().nulls_first(), AccessGrant.permission.asc())
+    ).all()
+    return list(grants)
+
+
+def has_access(
+    db: Session,
+    user: User,
+    permission: str,
+    scope_type: AccessScopeType | str = AccessScopeType.SITE,
+    scope_id: int | None = None,
+) -> bool:
+    permission = clean_permission(permission)
+    if not user.is_active:
+        return False
+    if user.role == UserRole.SUPER_ADMIN.value:
+        return True
+    if permission in {"course.create", "assessment.create"}:
+        return True
+    scope_value, clean_scope_id = normalize_access_scope(scope_type, scope_id)
+    now = dt.datetime.utcnow()
+    exact_filters = [
+        AccessGrant.user_id == user.id,
+        AccessGrant.permission == permission,
+        or_(AccessGrant.expires_at.is_(None), AccessGrant.expires_at > now),
+        or_(
+            AccessGrant.scope_type == AccessScopeType.SITE.value,
+            (AccessGrant.scope_type == scope_value) & (AccessGrant.scope_id == clean_scope_id),
+        ),
+    ]
+    return db.scalar(select(func.count(AccessGrant.id)).where(*exact_filters)) > 0
+
+
+def require_access(
+    db: Session,
+    user: User,
+    permission: str,
+    scope_type: AccessScopeType | str = AccessScopeType.SITE,
+    scope_id: int | None = None,
+) -> None:
+    if not has_access(db, user, permission, scope_type, scope_id):
+        raise HTTPException(status_code=403, detail="You do not have permission for this action.")
+
+
+def grant_access(
+    db: Session,
+    target_user: User,
+    permission: str,
+    scope_type: AccessScopeType | str,
+    scope_id: int | None,
+    *,
+    granted_by_id: int | None,
+    expires_at: dt.datetime | None = None,
+) -> AccessGrant:
+    permission = clean_permission(permission)
+    scope_value, clean_scope_id = normalize_access_scope(scope_type, scope_id)
+    existing = db.scalar(
+        select(AccessGrant).where(
+            AccessGrant.user_id == target_user.id,
+            AccessGrant.permission == permission,
+            AccessGrant.scope_type == scope_value,
+            AccessGrant.scope_id.is_(None) if clean_scope_id is None else AccessGrant.scope_id == clean_scope_id,
+        )
+    )
+    if existing:
+        existing.expires_at = expires_at
+        existing.granted_by_id = granted_by_id
+        return existing
+    grant = AccessGrant(
+        user_id=target_user.id,
+        permission=permission,
+        scope_type=scope_value,
+        scope_id=clean_scope_id,
+        granted_by_id=granted_by_id,
+        expires_at=expires_at,
+    )
+    db.add(grant)
+    return grant
+
+
+def grant_many_permissions(
+    db: Session,
+    target_user: User,
+    permissions: set[str],
+    scope_type: AccessScopeType | str,
+    scope_id: int | None,
+    *,
+    granted_by_id: int | None,
+) -> None:
+    for permission in sorted(permissions):
+        grant_access(db, target_user, permission, scope_type, scope_id, granted_by_id=granted_by_id)
+
+
+def seed_system_access_grants() -> None:
+    with SessionLocal() as db:
+        changed = False
+        for user in db.scalars(select(User).order_by(User.id.asc())).all():
+            if user.role == UserRole.SUPER_ADMIN.value:
+                before = len(user_access_grants(db, user))
+                grant_many_permissions(db, user, ALL_PERMISSIONS, AccessScopeType.SITE, None, granted_by_id=None)
+                changed = changed or len(user_access_grants(db, user)) != before
+            elif user.role == UserRole.ADMIN.value:
+                before = len(user_access_grants(db, user))
+                stale_seeded_grants = db.scalars(
+                    select(AccessGrant).where(
+                        AccessGrant.user_id == user.id,
+                        AccessGrant.scope_type == AccessScopeType.SITE.value,
+                        AccessGrant.granted_by_id.is_(None),
+                        ~AccessGrant.permission.in_(ADMIN_OPERATIONAL_PERMISSIONS),
+                    )
+                ).all()
+                for grant in stale_seeded_grants:
+                    db.delete(grant)
+                changed = changed or bool(stale_seeded_grants)
+                grant_many_permissions(db, user, ADMIN_OPERATIONAL_PERMISSIONS, AccessScopeType.SITE, None, granted_by_id=None)
+                changed = changed or len(user_access_grants(db, user)) != before
+        if changed:
+            db.commit()
+
+
+def user_can_use_studio(db: Session, user: User) -> bool:
+    if user.role == UserRole.SUPER_ADMIN.value:
+        return True
+    if has_access(db, user, "course.create") or has_access(db, user, "assessment.create"):
+        return True
+    return any(grant.permission in STUDIO_PERMISSIONS for grant in user_access_grants(db, user))
+
+
+def serialize_user_with_access(db: Session, user: User) -> UserOut:
+    output = serialize_user(user)
+    grants = [serialize_access_grant(grant) for grant in user_access_grants(db, user)]
+    site_permissions = sorted({grant.permission for grant in grants if grant.scope_type == AccessScopeType.SITE})
+    return output.model_copy(
+        update={
+            "access_grants": grants,
+            "site_permissions": site_permissions,
+            "can_create_courses": has_access(db, user, "course.create"),
+            "can_create_assessments": has_access(db, user, "assessment.create"),
+            "can_use_studio": user_can_use_studio(db, user),
+        }
+    )
 
 
 def serialize_user(user: User) -> UserOut:
@@ -3510,6 +3998,8 @@ def serialize_test_config(config: TestConfig) -> TestConfigOut:
     version = active_test_version(config)
     source = version or config
     status_value = config.status or (TestConfigStatus.ACTIVE.value if config.is_active else TestConfigStatus.INACTIVE.value)
+    origin = getattr(config, "content_origin", ContentOrigin.OFFICIAL.value) or ContentOrigin.OFFICIAL.value
+    approval = getattr(config, "approval_status", ContentApprovalStatus.DRAFT.value) or ContentApprovalStatus.DRAFT.value
     return TestConfigOut(
         id=config.id,
         topic_name=source.topic_name,
@@ -3535,6 +4025,13 @@ def serialize_test_config(config: TestConfig) -> TestConfigOut:
         badge_threshold_percent=float(getattr(source, "badge_threshold_percent", 90.0) or 90.0),
         badge_asset=getattr(source, "badge_asset", None),
         assessment_visibility=AssessmentVisibility(getattr(source, "assessment_visibility", AssessmentVisibility.PUBLIC.value) or AssessmentVisibility.PUBLIC.value),
+        created_by_id=getattr(config, "created_by_id", None),
+        created_by_username=config.created_by.username if getattr(config, "created_by", None) else None,
+        content_origin=ContentOrigin(origin),
+        approval_status=ContentApprovalStatus(approval),
+        official=origin == ContentOrigin.OFFICIAL.value,
+        official_verified_by_id=getattr(config, "official_verified_by_id", None),
+        official_verified_at=getattr(config, "official_verified_at", None),
     )
 
 
@@ -3630,7 +4127,7 @@ def user_has_learning_assignment(db: Session, target_type: LearningAssignmentTar
 
 
 def user_can_access_course(db: Session, course: Course, user: User) -> bool:
-    if user.role in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}:
+    if has_access(db, user, "course.view_admin", AccessScopeType.COURSE, course.id):
         return True
     if course.status != CourseStatus.PUBLISHED.value:
         return False
@@ -3814,6 +4311,8 @@ def serialize_course(
     blocks = course_ordered_blocks(course)
     required_blocks_count = len([block for block in blocks if block.required])
     progress = get_course_progress(db, course, user) if user is not None else None
+    origin = getattr(course, "content_origin", ContentOrigin.OFFICIAL.value) or ContentOrigin.OFFICIAL.value
+    approval = getattr(course, "approval_status", ContentApprovalStatus.DRAFT.value) or ContentApprovalStatus.DRAFT.value
     chapters_out: list[CourseChapterOut] = []
     if include_structure:
         for chapter in sorted(course.chapters, key=lambda item: (int(item.position or 0), int(item.id or 0))):
@@ -3903,17 +4402,145 @@ def serialize_course(
         section_count=sum(len(chapter.sections) for chapter in course.chapters),
         block_count=len(blocks),
         required_block_count=required_blocks_count,
+        created_by_id=getattr(course, "created_by_id", None),
+        created_by_username=course.created_by.username if getattr(course, "created_by", None) else None,
+        content_origin=ContentOrigin(origin),
+        approval_status=ContentApprovalStatus(approval),
+        official=origin == ContentOrigin.OFFICIAL.value,
+        official_verified_by_id=getattr(course, "official_verified_by_id", None),
+        official_verified_at=getattr(course, "official_verified_at", None),
+        approved_revision_id=getattr(course, "approved_revision_id", None),
         progress=serialize_course_progress(progress) if user is not None else None,
         chapters=chapters_out,
     )
 
 
+def course_snapshot_payload(db: Session, course: Course) -> dict:
+    return serialize_course(db, course, include_structure=True).model_dump(mode="json")
+
+
+def create_approved_course_revision(db: Session, course: Course, approver: User | None) -> CourseRevision:
+    next_number = (db.scalar(select(func.max(CourseRevision.revision_number)).where(CourseRevision.course_id == course.id)) or 0) + 1
+    revision = CourseRevision(
+        course_id=course.id,
+        revision_number=next_number,
+        status=ContentApprovalStatus.PUBLISHED.value,
+        snapshot_json=json.dumps(course_snapshot_payload(db, course)),
+        created_by_id=course.created_by_id,
+        approved_by_id=approver.id if approver else None,
+        approved_at=dt.datetime.utcnow(),
+    )
+    db.add(revision)
+    db.flush()
+    course.approved_revision_id = revision.id
+    return revision
+
+
+def serialize_course_for_learner(
+    db: Session,
+    course: Course,
+    *,
+    user: User,
+    include_structure: bool,
+) -> CourseOut:
+    use_snapshot = (
+        course.status == CourseStatus.PUBLISHED.value
+        and course.approved_revision_id is not None
+        and course.approval_status == ContentApprovalStatus.CHANGES_PENDING.value
+    )
+    if use_snapshot:
+        revision = db.get(CourseRevision, course.approved_revision_id)
+        if revision is not None:
+            data = parse_json_object(revision.snapshot_json)
+            if not include_structure:
+                data["chapters"] = []
+            progress = get_course_progress(db, course, user)
+            data["progress"] = serialize_course_progress(progress).model_dump(mode="json")
+            return CourseOut.model_validate(data)
+    return serialize_course(db, course, user=user, include_structure=include_structure)
+
+
+def mark_course_changed_after_publication(course: Course) -> None:
+    if course.status == CourseStatus.PUBLISHED.value and course.approval_status == ContentApprovalStatus.PUBLISHED.value:
+        course.approval_status = ContentApprovalStatus.CHANGES_PENDING.value
+
+
+def mark_assessment_changed_after_publication(config: TestConfig) -> None:
+    if config.status == TestConfigStatus.ACTIVE.value and config.approval_status == ContentApprovalStatus.PUBLISHED.value:
+        config.approval_status = ContentApprovalStatus.CHANGES_PENDING.value
+
+
 def can_manage_target_user(current_user: User, target_user: User) -> bool:
-    if current_user.role == UserRole.SUPER_ADMIN.value:
-        return True
-    if current_user.role == UserRole.ADMIN.value:
-        return target_user.role == UserRole.USER.value
-    return False
+    if target_user.role == UserRole.SUPER_ADMIN.value and current_user.role != UserRole.SUPER_ADMIN.value:
+        return False
+    return True
+
+
+def user_has_any_scope_permission(db: Session, user: User, scope_type: AccessScopeType, scope_id: int, permissions: set[str]) -> bool:
+    return any(has_access(db, user, permission, scope_type, scope_id) for permission in permissions)
+
+
+def user_can_view_admin_course(db: Session, user: User, course: Course) -> bool:
+    return user_has_any_scope_permission(
+        db,
+        user,
+        AccessScopeType.COURSE,
+        course.id,
+        {"course.view_admin", "course.edit", "course.submit_for_approval", "course.approve_publish", "course.publish", "course.view_results"},
+    )
+
+
+def user_can_view_admin_assessment(db: Session, user: User, config: TestConfig) -> bool:
+    return user_has_any_scope_permission(
+        db,
+        user,
+        AccessScopeType.ASSESSMENT,
+        config.id,
+        {
+            "assessment.view_admin",
+            "assessment.edit",
+            "assessment.submit_for_approval",
+            "assessment.approve_publish",
+            "assessment.publish",
+            "assessment.review_attempts",
+            "assessment.grade",
+            "assessment.view_results",
+        },
+    )
+
+
+def require_course_permission(db: Session, user: User, permission: str, course: Course | int) -> Course:
+    target = db.get(Course, course) if isinstance(course, int) else course
+    if target is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    require_access(db, user, permission, AccessScopeType.COURSE, target.id)
+    return target
+
+
+def require_assessment_permission(db: Session, user: User, permission: str, config: TestConfig | int) -> TestConfig:
+    target = db.get(TestConfig, config) if isinstance(config, int) else config
+    if target is None:
+        raise HTTPException(status_code=404, detail="Test config not found.")
+    require_access(db, user, permission, AccessScopeType.ASSESSMENT, target.id)
+    return target
+
+
+def course_for_chapter(chapter: CourseChapter | None) -> Course:
+    if chapter is None:
+        raise HTTPException(status_code=404, detail="Chapter not found.")
+    return chapter.course
+
+
+def course_for_section(section: CourseSection | None) -> Course:
+    if section is None:
+        raise HTTPException(status_code=404, detail="Section not found.")
+    return section.chapter.course
+
+
+def course_for_block(block: CourseBlock | None) -> Course:
+    if block is None:
+        raise HTTPException(status_code=404, detail="Block not found.")
+    return block.section.chapter.course
 
 
 def build_user_admin_stats(db: Session, user: User) -> UserAdminStatsOut:
@@ -4448,17 +5075,6 @@ def get_current_user(
     return user
 
 
-def require_roles(*allowed_roles: UserRole):
-    allowed_values = {role.value for role in allowed_roles}
-
-    def _check(current_user: Annotated[User, Depends(get_current_user)]) -> User:
-        if current_user.role not in allowed_values:
-            raise HTTPException(status_code=403, detail="You do not have permission for this action.")
-        return current_user
-
-    return _check
-
-
 app = FastAPI(
     title="Learning Platform API",
     description=(
@@ -4608,6 +5224,21 @@ def ensure_schema_columns() -> None:
             connection.execute(text("ALTER TABLE test_configs ADD COLUMN badge_asset TEXT"))
         if "assessment_visibility" not in config_columns:
             connection.execute(text("ALTER TABLE test_configs ADD COLUMN assessment_visibility VARCHAR(30) NOT NULL DEFAULT 'public'"))
+        for column_name, ddl in {
+            "created_by_id": "INTEGER",
+            "content_origin": "VARCHAR(30) NOT NULL DEFAULT 'official'",
+            "approval_status": "VARCHAR(30) NOT NULL DEFAULT 'draft'",
+            "submitted_for_approval_at": "TIMESTAMP",
+            "approved_by_id": "INTEGER",
+            "approved_at": "TIMESTAMP",
+            "rejected_by_id": "INTEGER",
+            "rejected_at": "TIMESTAMP",
+            "rejection_note": "TEXT NOT NULL DEFAULT ''",
+            "official_verified_by_id": "INTEGER",
+            "official_verified_at": "TIMESTAMP",
+        }.items():
+            if column_name not in config_columns:
+                connection.execute(text(f"ALTER TABLE test_configs ADD COLUMN {column_name} {ddl}"))
         if "question_type" not in question_columns:
             connection.execute(
                 text("ALTER TABLE questions ADD COLUMN question_type VARCHAR(30) NOT NULL DEFAULT 'one_answer'")
@@ -4653,6 +5284,18 @@ def ensure_schema_columns() -> None:
                 "learning_objectives_json": "TEXT NOT NULL DEFAULT '[]'",
                 "certificate_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
                 "badge_enabled": "BOOLEAN NOT NULL DEFAULT TRUE",
+                "created_by_id": "INTEGER",
+                "content_origin": "VARCHAR(30) NOT NULL DEFAULT 'official'",
+                "approval_status": "VARCHAR(30) NOT NULL DEFAULT 'draft'",
+                "submitted_for_approval_at": "TIMESTAMP",
+                "approved_by_id": "INTEGER",
+                "approved_at": "TIMESTAMP",
+                "rejected_by_id": "INTEGER",
+                "rejected_at": "TIMESTAMP",
+                "rejection_note": "TEXT NOT NULL DEFAULT ''",
+                "official_verified_by_id": "INTEGER",
+                "official_verified_at": "TIMESTAMP",
+                "approved_revision_id": "INTEGER",
             }.items():
                 if column_name not in course_columns:
                     connection.execute(text(f"ALTER TABLE courses ADD COLUMN {column_name} {ddl}"))
@@ -4761,11 +5404,44 @@ def ensure_published_versions() -> None:
             db.commit()
 
 
+def ensure_content_access_metadata() -> None:
+    with SessionLocal() as db:
+        changed = False
+        for config in db.scalars(select(TestConfig).order_by(TestConfig.id.asc())).all():
+            if not getattr(config, "content_origin", None):
+                config.content_origin = ContentOrigin.OFFICIAL.value
+                changed = True
+            if config.status == TestConfigStatus.ACTIVE.value and config.published_version_id and config.approval_status != ContentApprovalStatus.PUBLISHED.value:
+                config.approval_status = ContentApprovalStatus.PUBLISHED.value
+                changed = True
+            if config.created_by_id:
+                creator = db.get(User, config.created_by_id)
+                if creator is not None:
+                    grant_many_permissions(db, creator, ASSESSMENT_CREATOR_PERMISSIONS, AccessScopeType.ASSESSMENT, config.id, granted_by_id=None)
+                    changed = True
+        for course in db.scalars(select(Course).order_by(Course.id.asc())).all():
+            if not getattr(course, "content_origin", None):
+                course.content_origin = ContentOrigin.OFFICIAL.value
+                changed = True
+            if course.status == CourseStatus.PUBLISHED.value and course.approval_status != ContentApprovalStatus.PUBLISHED.value:
+                course.approval_status = ContentApprovalStatus.PUBLISHED.value
+                changed = True
+            if course.created_by_id:
+                creator = db.get(User, course.created_by_id)
+                if creator is not None:
+                    grant_many_permissions(db, creator, COURSE_CREATOR_PERMISSIONS, AccessScopeType.COURSE, course.id, granted_by_id=None)
+                    changed = True
+        if changed:
+            db.commit()
+
+
 def initialize_database() -> None:
     Base.metadata.create_all(bind=engine)
     ensure_schema_columns()
     ensure_default_test_sections()
     ensure_published_versions()
+    ensure_content_access_metadata()
+    seed_system_access_grants()
 
 
 @app.on_event("startup")
@@ -4800,9 +5476,11 @@ def bootstrap_super_admin(payload: BootstrapSuperAdminIn, db: Annotated[Session,
         credits=0,
     )
     db.add(user)
+    db.flush()
+    grant_many_permissions(db, user, ALL_PERMISSIONS, AccessScopeType.SITE, None, granted_by_id=None)
     db.commit()
     db.refresh(user)
-    return serialize_user(user)
+    return serialize_user_with_access(db, user)
 
 
 @app.post("/auth/login", response_model=TokenOut)
@@ -4826,15 +5504,180 @@ def login(form_data: Annotated[OAuth2PasswordRequestForm, Depends()], db: Annota
 
 
 @app.get("/auth/me", response_model=UserOut)
-def auth_me(current_user: Annotated[User, Depends(get_current_user)]):
-    return serialize_user(current_user)
+def auth_me(current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]):
+    return serialize_user_with_access(db, current_user)
+
+
+@app.get("/access/me", response_model=UserOut)
+def access_me(current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]):
+    return serialize_user_with_access(db, current_user)
+
+
+@app.get("/access/grants", response_model=list[AccessGrantOut])
+def list_access_grants(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    scope_type: AccessScopeType = Query(default=AccessScopeType.SITE),
+    scope_id: int | None = Query(default=None),
+):
+    scope_value, clean_scope_id = normalize_access_scope(scope_type, scope_id)
+    require_access(db, current_user, "access.manage", scope_value, clean_scope_id)
+    query = select(AccessGrant).where(AccessGrant.scope_type == scope_value)
+    query = query.where(AccessGrant.scope_id.is_(None) if clean_scope_id is None else AccessGrant.scope_id == clean_scope_id)
+    grants = db.scalars(query.order_by(AccessGrant.user_id.asc(), AccessGrant.permission.asc())).all()
+    return [serialize_access_grant(grant) for grant in grants if access_grant_is_active(grant)]
+
+
+@app.get("/access/users", response_model=list[UserOut])
+def list_access_eligible_users(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    scope_type: AccessScopeType = Query(default=AccessScopeType.SITE),
+    scope_id: int | None = Query(default=None),
+):
+    scope_value, clean_scope_id = normalize_access_scope(scope_type, scope_id)
+    require_access(db, current_user, "access.manage", scope_value, clean_scope_id)
+    users = db.scalars(
+        select(User)
+        .where(User.is_active.is_(True), User.id != current_user.id)
+        .order_by(func.lower(User.username).asc(), User.id.asc())
+    ).all()
+    return [serialize_user(user) for user in users]
+
+
+@app.post("/access/grants", response_model=AccessGrantOut)
+def create_access_grant(
+    payload: AccessGrantCreateIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    target = db.get(User, payload.user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if target.id == current_user.id:
+        raise HTTPException(status_code=403, detail="Users cannot grant access to themselves. Request access instead.")
+    permission = clean_permission(payload.permission)
+    scope_value, clean_scope_id = normalize_access_scope(payload.scope_type, payload.scope_id)
+    require_access(db, current_user, "access.manage", scope_value, clean_scope_id)
+    require_access(db, current_user, permission, scope_value, clean_scope_id)
+    grant = grant_access(
+        db,
+        target,
+        permission,
+        scope_value,
+        clean_scope_id,
+        granted_by_id=current_user.id,
+        expires_at=payload.expires_at,
+    )
+    db.commit()
+    db.refresh(grant)
+    return serialize_access_grant(grant)
+
+
+@app.delete("/access/grants/{grant_id}")
+def delete_access_grant(
+    grant_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    grant = db.get(AccessGrant, grant_id)
+    if grant is None:
+        raise HTTPException(status_code=404, detail="Access grant not found.")
+    if grant.user_id == current_user.id:
+        raise HTTPException(status_code=403, detail="Users cannot revoke or change their own access.")
+    require_access(db, current_user, "access.manage", grant.scope_type, grant.scope_id)
+    require_access(db, current_user, grant.permission, grant.scope_type, grant.scope_id)
+    db.delete(grant)
+    db.commit()
+    return {"deleted": True}
+
+
+@app.post("/access/requests", response_model=AccessRequestOut)
+def create_access_request(
+    payload: AccessRequestCreateIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    target_user_id = payload.target_user_id or current_user.id
+    target = db.get(User, target_user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    permissions = sorted({clean_permission(item) for item in payload.permissions})
+    scope_value, clean_scope_id = normalize_access_scope(payload.scope_type, payload.scope_id)
+    request = AccessRequest(
+        requester_id=current_user.id,
+        target_user_id=target.id,
+        permissions_json=json.dumps(permissions),
+        scope_type=scope_value,
+        scope_id=clean_scope_id,
+        reason=payload.reason.strip(),
+        status=AccessRequestStatus.PENDING.value,
+    )
+    db.add(request)
+    db.commit()
+    db.refresh(request)
+    return serialize_access_request(request)
+
+
+@app.get("/access/requests", response_model=list[AccessRequestOut])
+def list_access_requests(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    status_filter: AccessRequestStatus | None = Query(default=None, alias="status"),
+):
+    requests = db.scalars(select(AccessRequest).order_by(AccessRequest.created_at.desc(), AccessRequest.id.desc())).all()
+    output = []
+    for request in requests:
+        if status_filter is not None and request.status != status_filter.value:
+            continue
+        if request.requester_id == current_user.id or request.target_user_id == current_user.id:
+            output.append(request)
+            continue
+        if has_access(db, current_user, "access.request.review", request.scope_type, request.scope_id):
+            output.append(request)
+    return [serialize_access_request(item) for item in output]
+
+
+@app.patch("/access/requests/{request_id}", response_model=AccessRequestOut)
+def review_access_request(
+    request_id: int,
+    payload: AccessRequestReviewIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    request = db.get(AccessRequest, request_id)
+    if request is None:
+        raise HTTPException(status_code=404, detail="Access request not found.")
+    if request.status != AccessRequestStatus.PENDING.value:
+        raise HTTPException(status_code=409, detail="Access request has already been reviewed.")
+    if request.target_user_id == current_user.id:
+        raise HTTPException(status_code=403, detail="Users cannot approve access requests for themselves.")
+    permissions = [clean_permission(item) for item in parse_json_list(request.permissions_json)]
+    require_access(db, current_user, "access.request.review", request.scope_type, request.scope_id)
+    if payload.approved:
+        for permission in permissions:
+            require_access(db, current_user, permission, request.scope_type, request.scope_id)
+        target = db.get(User, request.target_user_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Target user not found.")
+        grant_many_permissions(db, target, set(permissions), request.scope_type, request.scope_id, granted_by_id=current_user.id)
+        request.status = AccessRequestStatus.APPROVED.value
+    else:
+        request.status = AccessRequestStatus.REJECTED.value
+    request.reviewed_by_id = current_user.id
+    request.decision_note = payload.decision_note.strip()
+    request.reviewed_at = dt.datetime.utcnow()
+    db.commit()
+    db.refresh(request)
+    return serialize_access_request(request)
 
 
 @app.get("/admin/users", response_model=list[UserOut])
 def admin_list_users(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "user.view")
     users = db.scalars(select(User).order_by(User.id.asc())).all()
     return [serialize_user(user) for user in users]
 
@@ -4842,9 +5685,10 @@ def admin_list_users(
 @app.get("/admin/users/{user_id}/stats", response_model=UserAdminStatsOut)
 def admin_user_stats(
     user_id: int,
-    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "user.view")
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -4856,13 +5700,12 @@ def admin_user_stats(
 @app.post("/admin/users", response_model=UserOut)
 def admin_create_user(
     payload: UserCreateIn,
-    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    if payload.role == UserRole.SUPER_ADMIN:
-        raise HTTPException(status_code=403, detail="Cannot create another super admin through this endpoint.")
-    if current_user.role == UserRole.ADMIN.value and payload.role != UserRole.USER:
-        raise HTTPException(status_code=403, detail="Admins can only create regular users.")
+    require_access(db, current_user, "user.create")
+    if payload.role != UserRole.USER:
+        raise HTTPException(status_code=400, detail="Create users as standard accounts and grant access directly.")
 
     existing_username = db.scalar(select(User).where(User.username == payload.username.strip()))
     if existing_username:
@@ -4875,7 +5718,7 @@ def admin_create_user(
         username=payload.username.strip(),
         email=payload.email,
         password_hash=hash_password(payload.password),
-        role=payload.role.value,
+        role=UserRole.USER.value,
         credits=payload.credits,
         created_by_id=current_user.id,
     )
@@ -4889,21 +5732,18 @@ def admin_create_user(
 def admin_update_user(
     user_id: int,
     payload: UserAdminUpdateIn,
-    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "user.update_basic")
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
     if not can_manage_target_user(current_user, user):
         raise HTTPException(status_code=403, detail="You do not have permission to modify this user.")
 
-    if payload.role == UserRole.SUPER_ADMIN:
-        raise HTTPException(status_code=403, detail="Cannot assign super admin role.")
-    if user.role == UserRole.SUPER_ADMIN.value and payload.role is not None and payload.role.value != user.role:
-        raise HTTPException(status_code=403, detail="Super admin role cannot be changed.")
-    if current_user.role == UserRole.ADMIN.value and payload.role is not None and payload.role != UserRole.USER:
-        raise HTTPException(status_code=403, detail="Admins can only assign user role.")
+    if payload.role is not None and payload.role.value != user.role:
+        raise HTTPException(status_code=400, detail="Roles are not editable. Grant access directly.")
 
     if payload.username is not None:
         username_clean = payload.username.strip()
@@ -4916,8 +5756,6 @@ def admin_update_user(
         if same_email:
             raise HTTPException(status_code=409, detail="Email already exists.")
         user.email = payload.email
-    if payload.role is not None:
-        user.role = payload.role.value
     if payload.credits is not None:
         user.credits = payload.credits
     if payload.is_active is not None:
@@ -4936,9 +5774,10 @@ def admin_update_user(
 def admin_add_user_credits(
     user_id: int,
     payload: CreditUpdateIn,
-    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "user.update_basic")
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -4953,9 +5792,10 @@ def admin_add_user_credits(
 @app.delete("/admin/users/{user_id}")
 def admin_delete_user(
     user_id: int,
-    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "user.update_basic")
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -4983,9 +5823,10 @@ def admin_delete_user(
 @app.post("/admin/test-configs", response_model=TestConfigOut)
 def admin_upsert_test_config(
     payload: TestConfigCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "assessment.create")
     badge_asset = sanitize_badge_svg_asset(payload.badge_asset)
     existing = db.scalar(
         select(TestConfig).where(
@@ -4994,6 +5835,7 @@ def admin_upsert_test_config(
         )
     )
     if existing:
+        require_assessment_permission(db, current_user, "assessment.edit", existing)
         existing.duration_seconds = payload.duration_seconds
         existing.passing_percent = payload.passing_percent
         existing.questions_per_attempt = payload.questions_per_attempt
@@ -5012,6 +5854,7 @@ def admin_upsert_test_config(
         existing.badge_asset = badge_asset
         existing.assessment_visibility = payload.assessment_visibility.value
         existing.updated_at = dt.datetime.utcnow()
+        mark_assessment_changed_after_publication(existing)
         if not existing.sections:
             db.add(
                 TestSection(
@@ -5035,7 +5878,10 @@ def admin_upsert_test_config(
         shuffle_options=payload.shuffle_options,
         max_cheat_violations=payload.max_cheat_violations,
         is_active=False,
-        status=payload.status.value,
+        status=TestConfigStatus.DRAFT.value,
+        created_by_id=current_user.id,
+        content_origin=ContentOrigin.USER_CREATED.value,
+        approval_status=ContentApprovalStatus.DRAFT.value,
         review_show_section_breakdown=payload.review_show_section_breakdown,
         review_show_wrong_answers=payload.review_show_wrong_answers,
         review_show_correct_answers=payload.review_show_correct_answers,
@@ -5049,6 +5895,14 @@ def admin_upsert_test_config(
     )
     db.add(config)
     db.flush()
+    grant_many_permissions(
+        db,
+        current_user,
+        ASSESSMENT_CREATOR_PERMISSIONS,
+        AccessScopeType.ASSESSMENT,
+        config.id,
+        granted_by_id=current_user.id,
+    )
     db.add(
         TestSection(
             test_config_id=config.id,
@@ -5065,23 +5919,21 @@ def admin_upsert_test_config(
 
 @app.get("/admin/test-configs", response_model=list[TestConfigOut])
 def admin_list_test_configs(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     configs = db.scalars(select(TestConfig).order_by(TestConfig.topic_name, TestConfig.level_name)).all()
-    return [serialize_test_config(config) for config in configs]
+    return [serialize_test_config(config) for config in configs if user_can_view_admin_assessment(db, current_user, config)]
 
 
 @app.patch("/admin/test-configs/{test_config_id}", response_model=TestConfigOut)
 def admin_update_test_config(
     test_config_id: int,
     payload: TestConfigUpdateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    config = db.get(TestConfig, test_config_id)
-    if config is None:
-        raise HTTPException(status_code=404, detail="Test config not found.")
+    config = require_assessment_permission(db, current_user, "assessment.edit", test_config_id)
 
     if payload.topic_name is not None:
         config.topic_name = payload.topic_name.strip()
@@ -5100,6 +5952,12 @@ def admin_update_test_config(
     if payload.is_active is not None:
         config.is_active = payload.is_active and config.status == TestConfigStatus.ACTIVE.value
     if payload.status is not None:
+        if (
+            payload.status == TestConfigStatus.ACTIVE
+            and config.status != TestConfigStatus.ACTIVE.value
+            and not has_access(db, current_user, "assessment.publish", AccessScopeType.ASSESSMENT, config.id)
+        ):
+            raise HTTPException(status_code=403, detail="Publishing this assessment requires publish access.")
         config.status = payload.status.value
         config.is_active = payload.status == TestConfigStatus.ACTIVE and config.published_version_id is not None
     if payload.review_show_section_breakdown is not None:
@@ -5123,6 +5981,7 @@ def admin_update_test_config(
     if payload.assessment_visibility is not None:
         config.assessment_visibility = payload.assessment_visibility.value
     config.updated_at = dt.datetime.utcnow()
+    mark_assessment_changed_after_publication(config)
 
     db.commit()
     db.refresh(config)
@@ -5132,13 +5991,20 @@ def admin_update_test_config(
 @app.post("/admin/test-configs/{test_config_id}/publish", response_model=PublishTestOut)
 def admin_publish_test_config(
     test_config_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    config = db.get(TestConfig, test_config_id)
-    if config is None:
-        raise HTTPException(status_code=404, detail="Test config not found.")
+    config = require_assessment_permission(db, current_user, "assessment.publish", test_config_id)
     version = publish_test_version(db, config)
+    config.status = TestConfigStatus.ACTIVE.value
+    config.is_active = True
+    config.assessment_visibility = AssessmentVisibility.PUBLIC.value
+    config.approval_status = ContentApprovalStatus.PUBLISHED.value
+    config.approved_by_id = current_user.id
+    config.approved_at = dt.datetime.utcnow()
+    config.rejected_by_id = None
+    config.rejected_at = None
+    config.rejection_note = ""
     db.commit()
     db.refresh(config)
     return PublishTestOut(
@@ -5148,15 +6014,89 @@ def admin_publish_test_config(
     )
 
 
-@app.delete("/admin/test-configs/{test_config_id}")
-def admin_delete_test_config(
+@app.post("/admin/test-configs/{test_config_id}/submit-approval", response_model=TestConfigOut)
+def admin_submit_test_config_approval(
     test_config_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    config = require_assessment_permission(db, current_user, "assessment.submit_for_approval", test_config_id)
+    if not config.questions:
+        raise HTTPException(status_code=400, detail="Cannot submit an assessment without questions.")
+    config.approval_status = ContentApprovalStatus.PENDING_APPROVAL.value
+    config.submitted_for_approval_at = dt.datetime.utcnow()
+    config.rejected_by_id = None
+    config.rejected_at = None
+    config.rejection_note = ""
+    db.commit()
+    db.refresh(config)
+    return serialize_test_config(config)
+
+
+@app.post("/admin/test-configs/{test_config_id}/approval", response_model=PublishTestOut)
+def admin_review_test_config_approval(
+    test_config_id: int,
+    payload: ApprovalDecisionIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    config = require_assessment_permission(db, current_user, "assessment.approve_publish", test_config_id)
+    if config.created_by_id == current_user.id and not has_access(db, current_user, "assessment.publish", AccessScopeType.ASSESSMENT, config.id):
+        raise HTTPException(status_code=403, detail="Creators cannot approve their own assessment without publish access.")
+    if not payload.approved:
+        config.approval_status = ContentApprovalStatus.REJECTED.value
+        config.rejected_by_id = current_user.id
+        config.rejected_at = dt.datetime.utcnow()
+        config.rejection_note = payload.decision_note.strip()
+        db.commit()
+        db.refresh(config)
+        return PublishTestOut(test_config=serialize_test_config(config), version_id=0, version_number=0)
+    version = publish_test_version(db, config)
+    config.status = TestConfigStatus.ACTIVE.value
+    config.is_active = True
+    config.assessment_visibility = AssessmentVisibility.PUBLIC.value
+    config.approval_status = ContentApprovalStatus.PUBLISHED.value
+    config.approved_by_id = current_user.id
+    config.approved_at = dt.datetime.utcnow()
+    config.rejected_by_id = None
+    config.rejected_at = None
+    config.rejection_note = ""
+    db.commit()
+    db.refresh(config)
+    return PublishTestOut(test_config=serialize_test_config(config), version_id=version.id, version_number=version.version_number)
+
+
+@app.post("/admin/test-configs/{test_config_id}/official", response_model=TestConfigOut)
+def admin_mark_test_config_official(
+    test_config_id: int,
+    payload: OfficialContentIn,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     config = db.get(TestConfig, test_config_id)
     if config is None:
         raise HTTPException(status_code=404, detail="Test config not found.")
+    require_access(db, current_user, "content.mark_official", AccessScopeType.ASSESSMENT, config.id)
+    if payload.official:
+        config.content_origin = ContentOrigin.OFFICIAL.value
+        config.official_verified_by_id = current_user.id
+        config.official_verified_at = dt.datetime.utcnow()
+    else:
+        config.content_origin = ContentOrigin.USER_CREATED.value
+        config.official_verified_by_id = None
+        config.official_verified_at = None
+    db.commit()
+    db.refresh(config)
+    return serialize_test_config(config)
+
+
+@app.delete("/admin/test-configs/{test_config_id}")
+def admin_delete_test_config(
+    test_config_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    config = require_assessment_permission(db, current_user, "assessment.delete", test_config_id)
 
     attempt_count = db.scalar(select(func.count(Attempt.id)).where(Attempt.test_config_id == test_config_id)) or 0
     if int(attempt_count) > 0:
@@ -5173,27 +6113,31 @@ def admin_delete_test_config(
 
 @app.get("/admin/test-sections", response_model=list[TestSectionOut])
 def admin_list_test_sections(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     test_config_id: int | None = Query(default=None),
 ):
+    if test_config_id is not None:
+        require_assessment_permission(db, current_user, "assessment.view_admin", test_config_id)
     query = select(TestSection).order_by(TestSection.test_config_id.asc(), TestSection.position.asc(), TestSection.id.asc())
     if test_config_id is not None:
         query = query.where(TestSection.test_config_id == test_config_id)
     sections = db.scalars(query).all()
-    return [serialize_test_section(section) for section in sections]
+    return [
+        serialize_test_section(section)
+        for section in sections
+        if user_can_view_admin_assessment(db, current_user, section.test_config)
+    ]
 
 
 @app.post("/admin/test-configs/{test_config_id}/sections", response_model=TestSectionOut)
 def admin_create_test_section(
     test_config_id: int,
     payload: TestSectionCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    config = db.get(TestConfig, test_config_id)
-    if config is None:
-        raise HTTPException(status_code=404, detail="Test config not found.")
+    config = require_assessment_permission(db, current_user, "assessment.edit", test_config_id)
     next_position = (db.scalar(select(func.max(TestSection.position)).where(TestSection.test_config_id == test_config_id)) or 0) + 1
     section = TestSection(
         test_config_id=test_config_id,
@@ -5203,6 +6147,7 @@ def admin_create_test_section(
         shuffle_questions=payload.shuffle_questions,
     )
     db.add(section)
+    mark_assessment_changed_after_publication(config)
     db.commit()
     db.refresh(section)
     return serialize_test_section(section)
@@ -5212,12 +6157,13 @@ def admin_create_test_section(
 def admin_update_test_section(
     section_id: int,
     payload: TestSectionUpdateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     section = db.get(TestSection, section_id)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found.")
+    require_assessment_permission(db, current_user, "assessment.edit", section.test_config)
     if payload.title is not None:
         section.title = payload.title.strip()
     if payload.position is not None:
@@ -5226,6 +6172,7 @@ def admin_update_test_section(
         section.questions_per_attempt = payload.questions_per_attempt
     if payload.shuffle_questions is not None:
         section.shuffle_questions = payload.shuffle_questions
+    mark_assessment_changed_after_publication(section.test_config)
     db.commit()
     db.refresh(section)
     return serialize_test_section(section)
@@ -5234,12 +6181,13 @@ def admin_update_test_section(
 @app.delete("/admin/test-sections/{section_id}")
 def admin_delete_test_section(
     section_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     section = db.get(TestSection, section_id)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found.")
+    require_assessment_permission(db, current_user, "assessment.edit", section.test_config)
     sibling = db.scalar(
         select(TestSection)
         .where(TestSection.test_config_id == section.test_config_id, TestSection.id != section.id)
@@ -5250,6 +6198,7 @@ def admin_delete_test_section(
     questions = db.scalars(select(Question).where(Question.section_id == section.id)).all()
     for question in questions:
         question.section_id = sibling.id
+    mark_assessment_changed_after_publication(section.test_config)
     db.delete(section)
     db.commit()
     return {"deleted": True, "moved_to_section_id": sibling.id}
@@ -5258,12 +6207,10 @@ def admin_delete_test_section(
 @app.post("/admin/questions", response_model=QuestionPublicOut)
 def admin_add_question(
     payload: QuestionCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    config = db.get(TestConfig, payload.test_config_id)
-    if config is None:
-        raise HTTPException(status_code=404, detail="Test config not found.")
+    config = require_assessment_permission(db, current_user, "assessment.edit", payload.test_config_id)
     section = db.get(TestSection, payload.section_id) if payload.section_id else None
     if section is None:
         section = ordered_sections(config)[0] if config.sections else None
@@ -5294,6 +6241,7 @@ def admin_add_question(
     db.flush()
     create_question_version(db, question)
     config.updated_at = dt.datetime.utcnow()
+    mark_assessment_changed_after_publication(config)
     db.commit()
     db.refresh(question)
     return QuestionPublicOut(
@@ -5309,27 +6257,34 @@ def admin_add_question(
 
 @app.get("/admin/questions", response_model=list[QuestionAdminOut])
 def admin_list_questions(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     test_config_id: int | None = Query(default=None),
 ):
+    if test_config_id is not None:
+        require_assessment_permission(db, current_user, "assessment.view_admin", test_config_id)
     query = select(Question).order_by(Question.id.desc())
     if test_config_id is not None:
         query = query.where(Question.test_config_id == test_config_id)
     questions = db.scalars(query).all()
-    return [serialize_question_admin(item) for item in questions]
+    return [
+        serialize_question_admin(item)
+        for item in questions
+        if user_can_view_admin_assessment(db, current_user, item.test_config)
+    ]
 
 
 @app.patch("/admin/questions/{question_id}", response_model=QuestionAdminOut)
 def admin_update_question(
     question_id: int,
     payload: QuestionUpdateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     question = db.get(Question, question_id)
     if question is None:
         raise HTTPException(status_code=404, detail="Question not found.")
+    require_assessment_permission(db, current_user, "assessment.edit", question.test_config)
 
     if payload.section_id is not None:
         section = db.get(TestSection, payload.section_id)
@@ -5365,6 +6320,7 @@ def admin_update_question(
     question.options_json = build_question_payload(options, correct_indices, accepted_answers)
     create_question_version(db, question)
     question.test_config.updated_at = dt.datetime.utcnow()
+    mark_assessment_changed_after_publication(question.test_config)
 
     db.commit()
     db.refresh(question)
@@ -5374,13 +6330,15 @@ def admin_update_question(
 @app.patch("/admin/questions/batch", response_model=list[QuestionAdminOut])
 def admin_batch_update_questions(
     payload: QuestionBatchUpdateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     question_ids = sorted({int(item) for item in payload.question_ids})
     questions = db.scalars(select(Question).where(Question.id.in_(question_ids))).all()
     if len(questions) != len(question_ids):
         raise HTTPException(status_code=404, detail="One or more questions were not found.")
+    for question in questions:
+        require_assessment_permission(db, current_user, "assessment.edit", question.test_config)
 
     section = None
     if payload.section_id is not None:
@@ -5397,6 +6355,7 @@ def admin_batch_update_questions(
         if payload.points is not None:
             question.points = payload.points
         create_question_version(db, question)
+        mark_assessment_changed_after_publication(question.test_config)
     db.commit()
     for question in questions:
         db.refresh(question)
@@ -5406,7 +6365,7 @@ def admin_batch_update_questions(
 @app.post("/admin/questions/batch-delete")
 def admin_batch_delete_questions(
     payload: QuestionBatchDeleteIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     question_ids = sorted({int(item) for item in payload.question_ids})
@@ -5414,6 +6373,8 @@ def admin_batch_delete_questions(
     if len(questions) != len(question_ids):
         raise HTTPException(status_code=404, detail="One or more questions were not found.")
     for question in questions:
+        require_assessment_permission(db, current_user, "assessment.edit", question.test_config)
+        mark_assessment_changed_after_publication(question.test_config)
         db.delete(question)
     db.commit()
     return {"deleted": len(questions)}
@@ -5422,12 +6383,14 @@ def admin_batch_delete_questions(
 @app.delete("/admin/questions/{question_id}")
 def admin_delete_question(
     question_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     question = db.get(Question, question_id)
     if question is None:
         raise HTTPException(status_code=404, detail="Question not found.")
+    require_assessment_permission(db, current_user, "assessment.edit", question.test_config)
+    mark_assessment_changed_after_publication(question.test_config)
     db.delete(question)
     db.commit()
     return {"deleted": True}
@@ -5435,13 +6398,17 @@ def admin_delete_question(
 
 @app.get("/admin/question-analytics", response_model=list[QuestionAnalyticsOut])
 def admin_question_analytics(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     test_config_id: int | None = Query(default=None),
     section_title: str | None = Query(default=None),
     question_id: int | None = Query(default=None),
     test_version_id: int | None = Query(default=None),
 ):
+    if test_config_id is not None:
+        require_assessment_permission(db, current_user, "assessment.view_results", test_config_id)
+    else:
+        require_access(db, current_user, "report.view")
     query = (
         select(AttemptAnswer, Attempt)
         .join(Attempt, AttemptAnswer.attempt_id == Attempt.id)
@@ -5528,8 +6495,10 @@ CSV_IMPORT_COLUMNS = [
 
 @app.get("/admin/questions/import-template")
 def admin_question_import_template(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "assessment.create")
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=CSV_IMPORT_COLUMNS)
     writer.writeheader()
@@ -5564,10 +6533,11 @@ def admin_question_import_template(
 
 @app.get("/admin/questions/export")
 def admin_export_questions(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     test_config_id: int,
 ):
+    require_assessment_permission(db, current_user, "assessment.view_admin", test_config_id)
     questions = db.scalars(
         select(Question).where(Question.test_config_id == test_config_id).order_by(Question.section_id.asc(), Question.id.asc())
     ).all()
@@ -5596,15 +6566,13 @@ def admin_export_questions(
 
 @app.post("/admin/questions/import")
 async def admin_import_questions(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     test_config_id: int,
     file: UploadFile = File(...),
     dry_run: bool = Query(default=False),
 ):
-    config = db.get(TestConfig, test_config_id)
-    if config is None:
-        raise HTTPException(status_code=404, detail="Test config not found.")
+    config = require_assessment_permission(db, current_user, "assessment.edit", test_config_id)
     raw = await file.read()
     try:
         text_value = raw.decode("utf-8-sig")
@@ -5672,6 +6640,7 @@ async def admin_import_questions(
         return {"imported": 0, "dry_run": dry_run, "errors": errors}
     if not dry_run:
         config.updated_at = dt.datetime.utcnow()
+        mark_assessment_changed_after_publication(config)
         db.commit()
     return {"imported": created, "dry_run": dry_run, "errors": []}
 
@@ -5690,9 +6659,10 @@ def serialize_group(db: Session, group: Group) -> GroupOut:
 
 @app.get("/admin/groups", response_model=list[GroupOut])
 def admin_list_groups(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "user.view")
     groups = db.scalars(select(Group).order_by(Group.name.asc())).all()
     return [serialize_group(db, group) for group in groups]
 
@@ -5700,9 +6670,10 @@ def admin_list_groups(
 @app.post("/admin/groups", response_model=GroupOut)
 def admin_save_group(
     payload: GroupIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "user.update_basic")
     name = payload.name.strip()
     existing = db.scalar(select(Group).where(func.lower(Group.name) == name.lower()))
     group = existing or Group(name=name, description=payload.description.strip())
@@ -5720,12 +6691,13 @@ def admin_save_group(
 
 @app.post("/admin/assets/upload-url", response_model=AssetUploadUrlOut)
 def admin_asset_upload_url(
-    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     filename: str | None = Query(default=None, max_length=180),
     content_type: str | None = Query(default=None, max_length=160),
     size_bytes: int | None = Query(default=None, ge=1, le=LEARNING_ASSET_MAX_BYTES),
 ):
+    require_access(db, current_user, "asset.upload")
     if minio_env_configured() and filename and content_type and size_bytes:
         asset, upload_url = create_minio_presigned_asset(
             db,
@@ -5755,10 +6727,11 @@ def admin_asset_upload_url(
 
 @app.post("/admin/assets/upload", response_model=AssetOut)
 async def admin_upload_asset(
-    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     file: UploadFile = File(...),
 ):
+    require_access(db, current_user, "asset.upload")
     content = await file.read()
     asset = save_learning_asset(
         db,
@@ -5774,18 +6747,20 @@ async def admin_upload_asset(
 
 @app.get("/admin/courses", response_model=list[CourseOut])
 def admin_list_courses(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     courses = db.scalars(select(Course).order_by(Course.updated_at.desc(), Course.id.desc())).all()
-    return [serialize_course(db, course, include_structure=True) for course in courses]
+    return [serialize_course(db, course, include_structure=True) for course in courses if user_can_view_admin_course(db, current_user, course)]
 
 
 @app.post("/admin/courses/authoring-suggestions", response_model=CourseAuthoringSuggestionOut)
 def admin_course_authoring_suggestions(
     payload: CourseAuthoringSuggestionIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "course.create")
     title = payload.title.strip() or "New Course"
     goal = payload.goal.strip() or "help learners build practical understanding and demonstrate readiness"
     skills = clean_text_list(payload.skills, max_items=8) or ["Core concepts", "Practice", "Assessment readiness"]
@@ -5840,9 +6815,10 @@ def admin_course_authoring_suggestions(
 @app.post("/admin/courses", response_model=CourseOut)
 def admin_create_course(
     payload: CourseCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    require_access(db, current_user, "course.create")
     title = payload.title.strip()
     course = Course(
         title=title,
@@ -5855,7 +6831,10 @@ def admin_create_course(
         estimated_minutes=payload.estimated_minutes,
         skills_json=json.dumps(clean_text_list(payload.skills)),
         learning_objectives_json=json.dumps(clean_text_list(payload.learning_objectives, max_len=220)),
-        visibility=payload.visibility.value,
+        visibility=CourseVisibility.PRIVATE.value,
+        created_by_id=current_user.id,
+        content_origin=ContentOrigin.USER_CREATED.value,
+        approval_status=ContentApprovalStatus.DRAFT.value,
         cover_url=validate_web_or_relative_url(payload.cover_url),
         xp_reward=payload.xp_reward,
         completion_badge_enabled=payload.completion_badge_enabled,
@@ -5866,6 +6845,14 @@ def admin_create_course(
     )
     db.add(course)
     db.flush()
+    grant_many_permissions(
+        db,
+        current_user,
+        COURSE_CREATOR_PERMISSIONS,
+        AccessScopeType.COURSE,
+        course.id,
+        granted_by_id=current_user.id,
+    )
     chapter = CourseChapter(course_id=course.id, title="Introduction", position=1)
     db.add(chapter)
     db.flush()
@@ -5878,12 +6865,10 @@ def admin_create_course(
 @app.get("/admin/courses/{course_id}", response_model=CourseOut)
 def admin_get_course(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.view_admin", course_id)
     return serialize_course(db, course, include_structure=True)
 
 
@@ -5891,12 +6876,10 @@ def admin_get_course(
 def admin_update_course(
     course_id: int,
     payload: CourseUpdateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.edit", course_id)
     if payload.title is not None:
         course.title = payload.title.strip()
         course.slug = unique_course_slug(db, course.title, existing_id=course.id)
@@ -5917,8 +6900,20 @@ def admin_update_course(
     if payload.learning_objectives is not None:
         course.learning_objectives_json = json.dumps(clean_text_list(payload.learning_objectives, max_len=220))
     if payload.visibility is not None:
+        if (
+            payload.visibility == CourseVisibility.PUBLIC
+            and course.visibility != CourseVisibility.PUBLIC.value
+            and not has_access(db, current_user, "course.publish", AccessScopeType.COURSE, course.id)
+        ):
+            raise HTTPException(status_code=403, detail="Public visibility requires publish access or approval.")
         course.visibility = payload.visibility.value
     if payload.status is not None:
+        if (
+            payload.status == CourseStatus.PUBLISHED
+            and course.status != CourseStatus.PUBLISHED.value
+            and not has_access(db, current_user, "course.publish", AccessScopeType.COURSE, course.id)
+        ):
+            raise HTTPException(status_code=403, detail="Publishing this course requires publish access.")
         course.status = payload.status.value
         if payload.status == CourseStatus.PUBLISHED and course.published_at is None:
             course.published_at = dt.datetime.utcnow()
@@ -5937,6 +6932,7 @@ def admin_update_course(
     if payload.max_media_violations is not None:
         course.max_media_violations = payload.max_media_violations
     course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(course)
     db.commit()
     db.refresh(course)
     return serialize_course(db, course, include_structure=True)
@@ -5945,17 +6941,106 @@ def admin_update_course(
 @app.post("/admin/courses/{course_id}/publish", response_model=CourseOut)
 def admin_publish_course(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = require_course_permission(db, current_user, "course.publish", course_id)
+    if not course_ordered_blocks(course):
+        raise HTTPException(status_code=400, detail="Cannot publish a course without content blocks.")
+    course.status = CourseStatus.PUBLISHED.value
+    course.visibility = CourseVisibility.PUBLIC.value
+    course.approval_status = ContentApprovalStatus.PUBLISHED.value
+    course.approved_by_id = current_user.id
+    course.approved_at = dt.datetime.utcnow()
+    course.rejected_by_id = None
+    course.rejected_at = None
+    course.rejection_note = ""
+    course.published_at = dt.datetime.utcnow()
+    course.updated_at = dt.datetime.utcnow()
+    create_approved_course_revision(db, course, current_user)
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.post("/admin/courses/{course_id}/submit-approval", response_model=CourseOut)
+def admin_submit_course_approval(
+    course_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = require_course_permission(db, current_user, "course.submit_for_approval", course_id)
+    if not course_ordered_blocks(course):
+        raise HTTPException(status_code=400, detail="Cannot submit a course without content blocks.")
+    readiness = course_readiness(db, course)
+    if not readiness.ready:
+        failed = [item.label for item in readiness.items if not item.ok]
+        raise HTTPException(status_code=400, detail=f"Course is not ready: {', '.join(failed)}")
+    course.approval_status = ContentApprovalStatus.PENDING_APPROVAL.value
+    course.submitted_for_approval_at = dt.datetime.utcnow()
+    course.rejected_by_id = None
+    course.rejected_at = None
+    course.rejection_note = ""
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.post("/admin/courses/{course_id}/approval", response_model=CourseOut)
+def admin_review_course_approval(
+    course_id: int,
+    payload: ApprovalDecisionIn,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    course = require_course_permission(db, current_user, "course.approve_publish", course_id)
+    if course.created_by_id == current_user.id and not has_access(db, current_user, "course.publish", AccessScopeType.COURSE, course.id):
+        raise HTTPException(status_code=403, detail="Creators cannot approve their own course without publish access.")
+    if not payload.approved:
+        course.approval_status = ContentApprovalStatus.REJECTED.value
+        course.rejected_by_id = current_user.id
+        course.rejected_at = dt.datetime.utcnow()
+        course.rejection_note = payload.decision_note.strip()
+        db.commit()
+        db.refresh(course)
+        return serialize_course(db, course, include_structure=True)
+    if not course_ordered_blocks(course):
+        raise HTTPException(status_code=400, detail="Cannot approve a course without content blocks.")
+    course.status = CourseStatus.PUBLISHED.value
+    course.visibility = CourseVisibility.PUBLIC.value
+    course.approval_status = ContentApprovalStatus.PUBLISHED.value
+    course.approved_by_id = current_user.id
+    course.approved_at = dt.datetime.utcnow()
+    course.rejected_by_id = None
+    course.rejected_at = None
+    course.rejection_note = ""
+    course.published_at = course.published_at or dt.datetime.utcnow()
+    course.updated_at = dt.datetime.utcnow()
+    create_approved_course_revision(db, course, current_user)
+    db.commit()
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
+
+
+@app.post("/admin/courses/{course_id}/official", response_model=CourseOut)
+def admin_mark_course_official(
+    course_id: int,
+    payload: OfficialContentIn,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     course = db.get(Course, course_id)
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found.")
-    if not course_ordered_blocks(course):
-        raise HTTPException(status_code=400, detail="Cannot publish a course without content blocks.")
-    course.status = CourseStatus.PUBLISHED.value
-    course.published_at = dt.datetime.utcnow()
-    course.updated_at = dt.datetime.utcnow()
+    require_access(db, current_user, "content.mark_official", AccessScopeType.COURSE, course.id)
+    if payload.official:
+        course.content_origin = ContentOrigin.OFFICIAL.value
+        course.official_verified_by_id = current_user.id
+        course.official_verified_at = dt.datetime.utcnow()
+    else:
+        course.content_origin = ContentOrigin.USER_CREATED.value
+        course.official_verified_by_id = None
+        course.official_verified_at = None
     db.commit()
     db.refresh(course)
     return serialize_course(db, course, include_structure=True)
@@ -5964,12 +7049,10 @@ def admin_publish_course(
 @app.get("/admin/courses/{course_id}/readiness", response_model=CourseReadinessOut)
 def admin_course_readiness(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.view_admin", course_id)
     return course_readiness(db, course)
 
 
@@ -5977,12 +7060,10 @@ def admin_course_readiness(
 def admin_launch_course(
     course_id: int,
     payload: CourseLaunchIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.publish", course_id)
     readiness = course_readiness(db, course)
     if payload.access_mode != CourseVisibility.PRIVATE and not readiness.ready:
         failed = [item.label for item in readiness.items if not item.ok]
@@ -5993,6 +7074,10 @@ def admin_launch_course(
     else:
         course.status = CourseStatus.PUBLISHED.value
         course.published_at = course.published_at or dt.datetime.utcnow()
+        course.approval_status = ContentApprovalStatus.PUBLISHED.value
+        course.approved_by_id = current_user.id
+        course.approved_at = dt.datetime.utcnow()
+        create_approved_course_revision(db, course, current_user)
     if payload.access_mode == CourseVisibility.ASSIGNMENT_ONLY:
         existing = db.scalar(
             select(LearningAssignment)
@@ -6046,36 +7131,30 @@ def admin_launch_course(
 @app.get("/admin/courses/{course_id}/learners", response_model=list[CourseLearnerOut])
 def admin_course_learners(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.view_results", course_id)
     return course_learner_rows(db, course)
 
 
 @app.get("/admin/courses/{course_id}/analytics", response_model=CourseAnalyticsOut)
 def admin_course_analytics(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.view_results", course_id)
     return course_analytics(db, course)
 
 
 @app.get("/admin/courses/{course_id}/activity", response_model=list[CourseActivityOut])
 def admin_course_activity(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.view_results", course_id)
     events = db.scalars(
         select(LearningEvent)
         .where(LearningEvent.course_id == course_id)
@@ -6104,12 +7183,10 @@ def admin_course_activity(
 @app.get("/admin/courses/{course_id}/export")
 def admin_course_export(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.view_results", course_id)
     rows = course_learner_rows(db, course)
     output = io.StringIO()
     writer = csv.writer(output)
@@ -6137,12 +7214,10 @@ def admin_course_export(
 @app.delete("/admin/courses/{course_id}")
 def admin_delete_course(
     course_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.delete", course_id)
     progress_count = db.scalar(select(func.count(CourseProgress.id)).where(CourseProgress.course_id == course_id)) or 0
     if int(progress_count) > 0:
         raise HTTPException(status_code=409, detail="Archive courses that already have learner progress.")
@@ -6155,12 +7230,10 @@ def admin_delete_course(
 def admin_create_course_chapter(
     course_id: int,
     payload: CourseChapterIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Course not found.")
+    course = require_course_permission(db, current_user, "course.edit", course_id)
     next_position = (db.scalar(select(func.max(CourseChapter.position)).where(CourseChapter.course_id == course_id)) or 0) + 1
     chapter = CourseChapter(
         course_id=course_id,
@@ -6174,6 +7247,7 @@ def admin_create_course_chapter(
     db.flush()
     db.add(CourseSection(chapter_id=chapter.id, title="New Section", position=1))
     course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(course)
     db.commit()
     db.refresh(course)
     return serialize_course(db, course, include_structure=True)
@@ -6183,12 +7257,13 @@ def admin_create_course_chapter(
 def admin_update_course_chapter(
     chapter_id: int,
     payload: CourseChapterIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     chapter = db.get(CourseChapter, chapter_id)
     if chapter is None:
         raise HTTPException(status_code=404, detail="Chapter not found.")
+    require_course_permission(db, current_user, "course.edit", chapter.course)
     chapter.title = payload.title.strip()
     chapter.description = payload.description.strip()
     chapter.estimated_minutes = payload.estimated_minutes
@@ -6196,6 +7271,7 @@ def admin_update_course_chapter(
     if payload.position is not None:
         chapter.position = payload.position
     chapter.course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(chapter.course)
     db.commit()
     db.refresh(chapter.course)
     return serialize_course(db, chapter.course, include_structure=True)
@@ -6205,12 +7281,13 @@ def admin_update_course_chapter(
 def admin_create_course_section(
     chapter_id: int,
     payload: CourseSectionIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     chapter = db.get(CourseChapter, chapter_id)
     if chapter is None:
         raise HTTPException(status_code=404, detail="Chapter not found.")
+    require_course_permission(db, current_user, "course.edit", chapter.course)
     next_position = (db.scalar(select(func.max(CourseSection.position)).where(CourseSection.chapter_id == chapter_id)) or 0) + 1
     section = CourseSection(
         chapter_id=chapter_id,
@@ -6221,6 +7298,7 @@ def admin_create_course_section(
     )
     db.add(section)
     chapter.course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(chapter.course)
     db.commit()
     db.refresh(chapter.course)
     return serialize_course(db, chapter.course, include_structure=True)
@@ -6230,13 +7308,14 @@ def admin_create_course_section(
 def admin_update_course_section(
     section_id: int,
     payload: CourseSectionIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     section = db.get(CourseSection, section_id)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found.")
     course = section.chapter.course
+    require_course_permission(db, current_user, "course.edit", course)
     if payload.chapter_id is not None and int(payload.chapter_id) != int(section.chapter_id):
         target_chapter = db.get(CourseChapter, payload.chapter_id)
         if target_chapter is None:
@@ -6250,6 +7329,7 @@ def admin_update_course_section(
     if payload.position is not None:
         section.position = payload.position
     course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(course)
     db.commit()
     db.refresh(course)
     return serialize_course(db, course, include_structure=True)
@@ -6258,19 +7338,21 @@ def admin_update_course_section(
 @app.delete("/admin/course-sections/{section_id}")
 def admin_delete_course_section(
     section_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     section = db.get(CourseSection, section_id)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found.")
     course = section.chapter.course
+    require_course_permission(db, current_user, "course.edit", course)
     block_ids = list(db.scalars(select(CourseBlock.id).where(CourseBlock.section_id == section_id)).all())
     if block_ids:
         db.execute(delete(CourseBlockProgress).where(CourseBlockProgress.block_id.in_(block_ids)))
         db.execute(delete(LearningEvent).where(LearningEvent.block_id.in_(block_ids)))
     db.delete(section)
     course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(course)
     db.commit()
     return {"deleted": True}
 
@@ -6316,12 +7398,14 @@ def normalize_course_block_payload(db: Session, payload: CourseBlockIn) -> dict:
 def admin_create_course_block(
     section_id: int,
     payload: CourseBlockIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     section = db.get(CourseSection, section_id)
     if section is None:
         raise HTTPException(status_code=404, detail="Section not found.")
+    course = section.chapter.course
+    require_course_permission(db, current_user, "course.edit", course)
     normalized = normalize_course_block_payload(db, payload)
     next_position = (db.scalar(select(func.max(CourseBlock.position)).where(CourseBlock.section_id == section_id)) or 0) + 1
     block = CourseBlock(
@@ -6348,17 +7432,18 @@ def admin_create_course_block(
         xp_reward=payload.xp_reward,
     )
     db.add(block)
-    section.chapter.course.updated_at = dt.datetime.utcnow()
+    course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(course)
     db.commit()
-    db.refresh(section.chapter.course)
-    return serialize_course(db, section.chapter.course, include_structure=True)
+    db.refresh(course)
+    return serialize_course(db, course, include_structure=True)
 
 
 @app.patch("/admin/course-blocks/{block_id}", response_model=CourseOut)
 def admin_update_course_block(
     block_id: int,
     payload: CourseBlockIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     block = db.get(CourseBlock, block_id)
@@ -6367,6 +7452,11 @@ def admin_update_course_block(
     target_section = db.get(CourseSection, payload.section_id) if payload.section_id else block.section
     if target_section is None:
         raise HTTPException(status_code=404, detail="Section not found.")
+    original_course = block.section.chapter.course
+    target_course = target_section.chapter.course
+    if int(original_course.id) != int(target_course.id):
+        raise HTTPException(status_code=400, detail="Blocks can only move inside the same course.")
+    require_course_permission(db, current_user, "course.edit", target_course)
     normalized = normalize_course_block_payload(db, payload)
     block.section_id = target_section.id
     block.title = payload.title.strip()
@@ -6391,37 +7481,44 @@ def admin_update_course_block(
     block.max_media_violations = payload.max_media_violations
     block.xp_reward = payload.xp_reward
     block.updated_at = dt.datetime.utcnow()
-    target_section.chapter.course.updated_at = dt.datetime.utcnow()
+    target_course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(target_course)
     db.commit()
-    db.refresh(target_section.chapter.course)
-    return serialize_course(db, target_section.chapter.course, include_structure=True)
+    db.refresh(target_course)
+    return serialize_course(db, target_course, include_structure=True)
 
 
 @app.delete("/admin/course-blocks/{block_id}")
 def admin_delete_course_block(
     block_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     block = db.get(CourseBlock, block_id)
     if block is None:
         raise HTTPException(status_code=404, detail="Block not found.")
     course = block.section.chapter.course
+    require_course_permission(db, current_user, "course.edit", course)
     db.execute(delete(CourseBlockProgress).where(CourseBlockProgress.block_id == block_id))
     db.execute(delete(LearningEvent).where(LearningEvent.block_id == block_id))
     db.delete(block)
     course.updated_at = dt.datetime.utcnow()
+    mark_course_changed_after_publication(course)
     db.commit()
     return {"deleted": True}
 
 
 @app.get("/admin/learning-assignments", response_model=list[LearningAssignmentOut])
 def admin_list_learning_assignments(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     assignments = db.scalars(select(LearningAssignment).order_by(LearningAssignment.id.desc())).all()
-    return [serialize_learning_assignment(db, assignment) for assignment in assignments]
+    return [
+        serialize_learning_assignment(db, assignment)
+        for assignment in assignments
+        if user_can_view_learning_assignment(db, current_user, assignment)
+    ]
 
 
 def validate_learning_assignment_target(db: Session, payload: LearningAssignmentCreateIn) -> None:
@@ -6437,6 +7534,52 @@ def validate_learning_assignment_target(db: Session, payload: LearningAssignment
         raise HTTPException(status_code=400, detail="Add at least one user or group recipient.")
 
 
+def require_learning_assignment_payload_access(
+    db: Session,
+    current_user: User,
+    payload: LearningAssignmentCreateIn,
+) -> None:
+    if payload.target_type == LearningAssignmentTargetType.COURSE:
+        course = db.get(Course, payload.course_id or 0)
+        if course is None:
+            raise HTTPException(status_code=404, detail="Course not found.")
+        require_course_permission(db, current_user, "course.publish", course)
+        return
+    config = db.get(TestConfig, payload.test_config_id or 0)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    require_assessment_permission(db, current_user, "assessment.publish", config)
+
+
+def require_learning_assignment_access(
+    db: Session,
+    current_user: User,
+    assignment: LearningAssignment,
+) -> None:
+    if assignment.target_type == LearningAssignmentTargetType.COURSE.value:
+        course = db.get(Course, assignment.course_id or 0)
+        if course is None:
+            raise HTTPException(status_code=404, detail="Course not found.")
+        require_course_permission(db, current_user, "course.publish", course)
+        return
+    config = db.get(TestConfig, assignment.test_config_id or 0)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    require_assessment_permission(db, current_user, "assessment.publish", config)
+
+
+def user_can_view_learning_assignment(db: Session, current_user: User, assignment: LearningAssignment) -> bool:
+    if assignment.target_type == LearningAssignmentTargetType.COURSE.value:
+        return any(
+            has_access(db, current_user, permission, AccessScopeType.COURSE, assignment.course_id)
+            for permission in ("course.view_admin", "course.view_results", "course.publish")
+        )
+    return any(
+        has_access(db, current_user, permission, AccessScopeType.ASSESSMENT, assignment.test_config_id)
+        for permission in ("assessment.view_admin", "assessment.view_results", "assessment.publish")
+    )
+
+
 def replace_learning_assignment_recipients(db: Session, assignment: LearningAssignment, payload: LearningAssignmentCreateIn) -> None:
     db.execute(delete(LearningAssignmentRecipient).where(LearningAssignmentRecipient.assignment_id == assignment.id))
     for user_id in sorted({int(item) for item in payload.user_ids}):
@@ -6450,10 +7593,11 @@ def replace_learning_assignment_recipients(db: Session, assignment: LearningAssi
 @app.post("/admin/learning-assignments", response_model=LearningAssignmentOut)
 def admin_create_learning_assignment(
     payload: LearningAssignmentCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     validate_learning_assignment_target(db, payload)
+    require_learning_assignment_payload_access(db, current_user, payload)
     assignment = LearningAssignment(
         target_type=payload.target_type.value,
         course_id=payload.course_id if payload.target_type == LearningAssignmentTargetType.COURSE else None,
@@ -6477,13 +7621,15 @@ def admin_create_learning_assignment(
 def admin_update_learning_assignment(
     assignment_id: int,
     payload: LearningAssignmentCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     assignment = db.get(LearningAssignment, assignment_id)
     if assignment is None:
         raise HTTPException(status_code=404, detail="Learning assignment not found.")
+    require_learning_assignment_access(db, current_user, assignment)
     validate_learning_assignment_target(db, payload)
+    require_learning_assignment_payload_access(db, current_user, payload)
     assignment.target_type = payload.target_type.value
     assignment.course_id = payload.course_id if payload.target_type == LearningAssignmentTargetType.COURSE else None
     assignment.test_config_id = payload.test_config_id if payload.target_type == LearningAssignmentTargetType.ASSESSMENT else None
@@ -6502,12 +7648,13 @@ def admin_update_learning_assignment(
 @app.delete("/admin/learning-assignments/{assignment_id}")
 def admin_delete_learning_assignment(
     assignment_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     assignment = db.get(LearningAssignment, assignment_id)
     if assignment is None:
         raise HTTPException(status_code=404, detail="Learning assignment not found.")
+    require_learning_assignment_access(db, current_user, assignment)
     db.delete(assignment)
     db.commit()
     return {"deleted": True}
@@ -6540,24 +7687,39 @@ def serialize_assignment(assignment: Assignment) -> AssignmentOut:
     )
 
 
+def require_assignment_access(db: Session, current_user: User, assignment: Assignment) -> None:
+    config = db.get(TestConfig, assignment.test_config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    require_assessment_permission(db, current_user, "assessment.publish", config)
+
+
+def user_can_view_assignment(db: Session, current_user: User, assignment: Assignment) -> bool:
+    return any(
+        has_access(db, current_user, permission, AccessScopeType.ASSESSMENT, assignment.test_config_id)
+        for permission in ("assessment.view_admin", "assessment.view_results", "assessment.publish")
+    )
+
+
 @app.get("/admin/assignments", response_model=list[AssignmentOut])
 def admin_list_assignments(
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     assignments = db.scalars(select(Assignment).order_by(Assignment.id.desc())).all()
-    return [serialize_assignment(item) for item in assignments]
+    return [serialize_assignment(item) for item in assignments if user_can_view_assignment(db, current_user, item)]
 
 
 @app.post("/admin/assignments", response_model=AssignmentOut)
 def admin_create_assignment(
     payload: AssignmentCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     config = db.get(TestConfig, payload.test_config_id)
     if config is None or config.published_version_id is None:
         raise HTTPException(status_code=400, detail="Assignments require a published test.")
+    require_assessment_permission(db, current_user, "assessment.publish", config)
     if not payload.user_ids and not payload.group_ids:
         raise HTTPException(status_code=400, detail="Add at least one user or group recipient.")
     assignment = Assignment(
@@ -6600,15 +7762,17 @@ def admin_create_assignment(
 def admin_update_assignment(
     assignment_id: int,
     payload: AssignmentCreateIn,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     assignment = db.get(Assignment, assignment_id)
     if assignment is None:
         raise HTTPException(status_code=404, detail="Assignment not found.")
+    require_assignment_access(db, current_user, assignment)
     config = db.get(TestConfig, payload.test_config_id)
     if config is None or config.published_version_id is None:
         raise HTTPException(status_code=400, detail="Assignments require a published test.")
+    require_assessment_permission(db, current_user, "assessment.publish", config)
     assignment.test_config_id = config.id
     assignment.test_version_id = config.published_version_id
     assignment.title = payload.title.strip()
@@ -6633,12 +7797,13 @@ def admin_update_assignment(
 @app.delete("/admin/assignments/{assignment_id}")
 def admin_delete_assignment(
     assignment_id: int,
-    _: Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     assignment = db.get(Assignment, assignment_id)
     if assignment is None:
         raise HTTPException(status_code=404, detail="Assignment not found.")
+    require_assignment_access(db, current_user, assignment)
     db.delete(assignment)
     db.commit()
     return {"deleted": True}
@@ -6688,7 +7853,7 @@ def user_course_catalog(
         if course is not None and course.id not in assigned_ids and course.status == CourseStatus.PUBLISHED.value:
             assigned.append(course)
             assigned_ids.add(course.id)
-    return [serialize_course(db, course, user=current_user, include_structure=False) for course in [*courses, *assigned]]
+    return [serialize_course_for_learner(db, course, user=current_user, include_structure=False) for course in [*courses, *assigned]]
 
 
 @app.get("/courses/{course_id}", response_model=CourseOut)
@@ -6700,7 +7865,7 @@ def user_get_course(
     course = db.get(Course, course_id)
     if course is None or not user_can_access_course(db, course, current_user):
         raise HTTPException(status_code=404, detail="Course not found.")
-    return serialize_course(db, course, user=current_user, include_structure=True)
+    return serialize_course_for_learner(db, course, user=current_user, include_structure=True)
 
 
 def active_course_assignment_for_user(db: Session, course: Course, user: User) -> LearningAssignment | None:
@@ -6734,7 +7899,7 @@ def user_enroll_course(
     progress.deadline_at = assignment.deadline_at if assignment else None
     progress.last_activity_at = dt.datetime.utcnow()
     db.commit()
-    return serialize_course(db, course, user=current_user, include_structure=True)
+    return serialize_course_for_learner(db, course, user=current_user, include_structure=True)
 
 
 @app.post("/courses/{course_id}/blocks/{block_id}/progress", response_model=CourseOut)
@@ -6802,14 +7967,14 @@ def user_update_course_block_progress(
     refresh_course_completion(db, course, current_user)
     db.commit()
     db.refresh(course)
-    return serialize_course(db, course, user=current_user, include_structure=True)
+    return serialize_course_for_learner(db, course, user=current_user, include_structure=True)
 
 
 @app.post("/courses/{course_id}/assessment-blocks/{block_id}/start", response_model=TestStartOut)
 def user_start_course_assessment(
     course_id: int,
     block_id: int,
-    current_user: Annotated[User, Depends(require_roles(UserRole.USER, UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     block = db.get(CourseBlock, block_id)
@@ -6836,18 +8001,22 @@ def user_list_test_catalog(
             TestConfig.is_active.is_(True),
             TestConfig.status == TestConfigStatus.ACTIVE.value,
             TestConfig.published_version_id.is_not(None),
-            TestConfig.assessment_visibility == AssessmentVisibility.PUBLIC.value,
         )
         .order_by(TestConfig.topic_name, TestConfig.level_name)
     ).all()
-    return [serialize_test_config(config) for config in configs]
+    return [
+        serialized
+        for config in configs
+        for serialized in [serialize_test_config(config)]
+        if serialized.assessment_visibility == AssessmentVisibility.PUBLIC
+    ]
 
 
 @app.post("/assessments/start/{test_config_id}", response_model=TestStartOut)
 @app.post("/tests/start/{test_config_id}", response_model=TestStartOut)
 def user_start_test(
     test_config_id: int,
-    current_user: Annotated[User, Depends(require_roles(UserRole.USER, UserRole.ADMIN, UserRole.SUPER_ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     assignment_id: int | None = Query(default=None),
     course_block_id: int | None = Query(default=None),
@@ -6865,6 +8034,7 @@ def user_start_test(
         version = ensure_published_version_for_legacy_config(db, config)
     if version is None or not version.version_questions:
         raise HTTPException(status_code=400, detail="This test has no published questions yet.")
+    effective_visibility = getattr(version, "assessment_visibility", None) or config.assessment_visibility
 
     assignment = None
     consumes_credit = True
@@ -6904,10 +8074,7 @@ def user_start_test(
             assigned_version = db.get(TestVersion, assignment.test_version_id)
             if assigned_version is not None:
                 version = assigned_version
-    elif course_context is None and (
-        config.assessment_visibility != AssessmentVisibility.PUBLIC.value
-        and current_user.role not in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}
-    ):
+    elif course_context is None and effective_visibility != AssessmentVisibility.PUBLIC.value and not user_can_view_admin_assessment(db, current_user, config):
         raise HTTPException(status_code=403, detail="This assessment is not available in the public catalog.")
     if consumes_credit and current_user.credits < 1:
         raise HTTPException(status_code=402, detail="Insufficient credits. 1 credit is required per test try.")
@@ -7252,7 +8419,7 @@ def attempt_review(
     attempt = db.get(Attempt, attempt_id)
     if attempt is None:
         raise HTTPException(status_code=404, detail="Attempt not found.")
-    if attempt.user_id != current_user.id and current_user.role not in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}:
+    if attempt.user_id != current_user.id and not has_access(db, current_user, "assessment.review_attempts", AccessScopeType.ASSESSMENT, attempt.test_config_id):
         raise HTTPException(status_code=403, detail="You do not have permission to view this attempt.")
     if attempt.status == AttemptStatus.IN_PROGRESS.value:
         raise HTTPException(status_code=400, detail="Attempt is still in progress.")
@@ -7811,8 +8978,14 @@ def award_certificate_pdf(
     award = db.get(Award, award_id)
     if award is None:
         raise HTTPException(status_code=404, detail="Award not found.")
-    if award.user_id != current_user.id and current_user.role not in {UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value}:
-        raise HTTPException(status_code=403, detail="You do not have permission to download this certificate.")
+    if award.user_id != current_user.id:
+        can_view_award = False
+        if award.test_config_id:
+            can_view_award = can_view_award or has_access(db, current_user, "assessment.view_results", AccessScopeType.ASSESSMENT, award.test_config_id)
+        if award.course_id:
+            can_view_award = can_view_award or has_access(db, current_user, "course.view_results", AccessScopeType.COURSE, award.course_id)
+        if not can_view_award:
+            raise HTTPException(status_code=403, detail="You do not have permission to download this certificate.")
     if award.award_type != AwardType.CERTIFICATE.value:
         raise HTTPException(status_code=400, detail="Only certificate awards can be downloaded as PDF.")
     user = db.get(User, award.user_id)

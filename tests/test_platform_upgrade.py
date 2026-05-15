@@ -685,3 +685,286 @@ def test_course_launch_enrollment_metadata_and_completion_awards():
     analytics = analytics_response.json()
     assert analytics["enrolled"] == 1
     assert analytics["completed"] == 1
+
+
+def test_access_based_content_workflow_scoped_grants_and_labels():
+    reset_platform_database()
+    client = TestClient(platform_api.app)
+
+    response = client.post(
+        "/auth/bootstrap-super-admin",
+        json={"username": "admin", "email": "admin@example.com", "password": "ChangeMe123!"},
+    )
+    assert response.status_code == 200, response.text
+    admin_token = login(client, "admin", "ChangeMe123!")
+
+    for username in ("creator", "collaborator", "viewer"):
+        user_response = client.post(
+            "/admin/users",
+            headers=auth_headers(admin_token),
+            json={
+                "username": username,
+                "email": f"{username}@example.com",
+                "password": "ChangeMe123!",
+                "role": "user",
+                "credits": 1,
+            },
+        )
+        assert user_response.status_code == 200, user_response.text
+
+    creator_token = login(client, "creator", "ChangeMe123!")
+    collaborator_token = login(client, "collaborator", "ChangeMe123!")
+    viewer_token = login(client, "viewer", "ChangeMe123!")
+
+    creator_me = client.get("/auth/me", headers=auth_headers(creator_token))
+    assert creator_me.status_code == 200, creator_me.text
+    assert creator_me.json()["can_use_studio"] is True
+    assert creator_me.json()["can_create_courses"] is True
+    assert creator_me.json()["can_create_assessments"] is True
+
+    assessment_response = client.post(
+        "/admin/test-configs",
+        headers=auth_headers(creator_token),
+        json={
+            "topic_name": "Creator Ops",
+            "level_name": "Draft One",
+            "duration_seconds": 600,
+            "passing_percent": 70,
+            "questions_per_attempt": 0,
+            "shuffle_options": False,
+            "max_cheat_violations": 3,
+            "status": "active",
+        },
+    )
+    assert assessment_response.status_code == 200, assessment_response.text
+    assessment = assessment_response.json()
+    assessment_id = assessment["id"]
+    assert assessment["status"] == "draft"
+    assert assessment["is_active"] is False
+    assert assessment["content_origin"] == "user_created"
+    assert assessment["created_by_username"] == "creator"
+    assert assessment["official"] is False
+
+    section_response = client.get(
+        "/admin/test-sections",
+        headers=auth_headers(creator_token),
+        params={"test_config_id": assessment_id},
+    )
+    assert section_response.status_code == 200, section_response.text
+    section_id = section_response.json()[0]["id"]
+    question_response = client.post(
+        "/admin/questions",
+        headers=auth_headers(creator_token),
+        json={
+            "test_config_id": assessment_id,
+            "section_id": section_id,
+            "question_text": "What can the creator do?",
+            "question_type": "one_answer",
+            "points": 1,
+            "options": ["Submit for approval", "Self publish"],
+            "correct_indices": [0],
+            "accepted_answers": [],
+        },
+    )
+    assert question_response.status_code == 200, question_response.text
+
+    denied_publish = client.post(f"/admin/test-configs/{assessment_id}/publish", headers=auth_headers(creator_token))
+    assert denied_publish.status_code == 403
+
+    submit_response = client.post(f"/admin/test-configs/{assessment_id}/submit-approval", headers=auth_headers(creator_token))
+    assert submit_response.status_code == 200, submit_response.text
+    assert submit_response.json()["approval_status"] == "pending_approval"
+
+    creator_grants_response = client.get(
+        "/access/grants",
+        headers=auth_headers(creator_token),
+        params={"scope_type": "assessment", "scope_id": assessment_id},
+    )
+    assert creator_grants_response.status_code == 200, creator_grants_response.text
+    creator_grants = creator_grants_response.json()
+    assert any(item["permission"] == "assessment.edit" and item["username"] == "creator" for item in creator_grants)
+
+    collaborator_id = client.get("/auth/me", headers=auth_headers(collaborator_token)).json()["id"]
+    eligible_users_response = client.get(
+        "/access/users",
+        headers=auth_headers(creator_token),
+        params={"scope_type": "assessment", "scope_id": assessment_id},
+    )
+    assert eligible_users_response.status_code == 200, eligible_users_response.text
+    assert any(item["id"] == collaborator_id and item["username"] == "collaborator" for item in eligible_users_response.json())
+
+    publish_grant_denied = client.post(
+        "/access/grants",
+        headers=auth_headers(creator_token),
+        json={
+            "user_id": collaborator_id,
+            "permission": "assessment.publish",
+            "scope_type": "assessment",
+            "scope_id": assessment_id,
+        },
+    )
+    assert publish_grant_denied.status_code == 403
+
+    edit_grant_response = client.post(
+        "/access/grants",
+        headers=auth_headers(creator_token),
+        json={
+            "user_id": collaborator_id,
+            "permission": "assessment.edit",
+            "scope_type": "assessment",
+            "scope_id": assessment_id,
+        },
+    )
+    assert edit_grant_response.status_code == 200, edit_grant_response.text
+    assert edit_grant_response.json()["permission"] == "assessment.edit"
+
+    collaborator_edit_response = client.patch(
+        f"/admin/test-configs/{assessment_id}",
+        headers=auth_headers(collaborator_token),
+        json={"passing_percent": 75},
+    )
+    assert collaborator_edit_response.status_code == 200, collaborator_edit_response.text
+    assert collaborator_edit_response.json()["passing_percent"] == 75
+
+    other_assessment_response = client.post(
+        "/admin/test-configs",
+        headers=auth_headers(creator_token),
+        json={
+            "topic_name": "Creator Ops",
+            "level_name": "Other Draft",
+            "duration_seconds": 600,
+            "passing_percent": 70,
+            "questions_per_attempt": 0,
+            "shuffle_options": False,
+            "max_cheat_violations": 3,
+        },
+    )
+    assert other_assessment_response.status_code == 200, other_assessment_response.text
+    unrelated_edit_response = client.patch(
+        f"/admin/test-configs/{other_assessment_response.json()['id']}",
+        headers=auth_headers(collaborator_token),
+        json={"passing_percent": 85},
+    )
+    assert unrelated_edit_response.status_code == 403
+
+    self_request_response = client.post(
+        "/access/requests",
+        headers=auth_headers(creator_token),
+        json={
+            "permissions": ["assessment.publish"],
+            "scope_type": "assessment",
+            "scope_id": assessment_id,
+            "reason": "Need to publish my assessment.",
+        },
+    )
+    assert self_request_response.status_code == 200, self_request_response.text
+    self_review_response = client.patch(
+        f"/access/requests/{self_request_response.json()['id']}",
+        headers=auth_headers(creator_token),
+        json={"approved": True, "decision_note": "Approving myself"},
+    )
+    assert self_review_response.status_code == 403
+
+    creator_official_response = client.post(
+        f"/admin/test-configs/{assessment_id}/official",
+        headers=auth_headers(creator_token),
+        json={"official": True},
+    )
+    assert creator_official_response.status_code == 403
+
+    approval_response = client.post(
+        f"/admin/test-configs/{assessment_id}/approval",
+        headers=auth_headers(admin_token),
+        json={"approved": True, "decision_note": "Ready."},
+    )
+    assert approval_response.status_code == 200, approval_response.text
+    approved_assessment = approval_response.json()["test_config"]
+    assert approved_assessment["status"] == "active"
+    assert approved_assessment["approval_status"] == "published"
+    assert approved_assessment["content_origin"] == "user_created"
+    assert approved_assessment["created_by_username"] == "creator"
+    assert approved_assessment["official"] is False
+
+    public_assessments = client.get("/assessments/catalog", headers=auth_headers(viewer_token))
+    assert public_assessments.status_code == 200, public_assessments.text
+    public_assessment = next(item for item in public_assessments.json() if item["id"] == assessment_id)
+    assert public_assessment["content_origin"] == "user_created"
+    assert public_assessment["created_by_username"] == "creator"
+    assert public_assessment["official"] is False
+
+    admin_official_response = client.post(
+        f"/admin/test-configs/{assessment_id}/official",
+        headers=auth_headers(admin_token),
+        json={"official": True},
+    )
+    assert admin_official_response.status_code == 200, admin_official_response.text
+    assert admin_official_response.json()["official"] is True
+    assert admin_official_response.json()["content_origin"] == "official"
+
+    course_response = client.post(
+        "/admin/courses",
+        headers=auth_headers(creator_token),
+        json={
+            "title": "Creator Course",
+            "summary": "Approved public summary.",
+            "visibility": "public",
+            "status": "published",
+            "xp_reward": 10,
+        },
+    )
+    assert course_response.status_code == 200, course_response.text
+    course = course_response.json()
+    course_id = course["id"]
+    assert course["visibility"] == "private"
+    assert course["status"] == "draft"
+    assert course["content_origin"] == "user_created"
+    section_id = course["chapters"][0]["sections"][0]["id"]
+
+    block_response = client.post(
+        f"/admin/course-sections/{section_id}/blocks",
+        headers=auth_headers(creator_token),
+        json={
+            "title": "Read first",
+            "block_type": "rich_text",
+            "required": True,
+            "content": {"html": "<p>Approved lesson.</p>"},
+            "xp_reward": 5,
+        },
+    )
+    assert block_response.status_code == 200, block_response.text
+
+    course_publish_denied = client.post(f"/admin/courses/{course_id}/publish", headers=auth_headers(creator_token))
+    assert course_publish_denied.status_code == 403
+    course_submit_response = client.post(f"/admin/courses/{course_id}/submit-approval", headers=auth_headers(creator_token))
+    assert course_submit_response.status_code == 200, course_submit_response.text
+    assert course_submit_response.json()["approval_status"] == "pending_approval"
+
+    course_approval_response = client.post(
+        f"/admin/courses/{course_id}/approval",
+        headers=auth_headers(admin_token),
+        json={"approved": True, "decision_note": "Ready."},
+    )
+    assert course_approval_response.status_code == 200, course_approval_response.text
+    approved_course = course_approval_response.json()
+    assert approved_course["status"] == "published"
+    assert approved_course["visibility"] == "public"
+    assert approved_course["content_origin"] == "user_created"
+    assert approved_course["official"] is False
+
+    course_catalog_response = client.get("/courses/catalog", headers=auth_headers(viewer_token))
+    assert course_catalog_response.status_code == 200, course_catalog_response.text
+    public_course = next(item for item in course_catalog_response.json() if item["id"] == course_id)
+    assert public_course["summary"] == "Approved public summary."
+    assert public_course["created_by_username"] == "creator"
+
+    draft_update_response = client.patch(
+        f"/admin/courses/{course_id}",
+        headers=auth_headers(creator_token),
+        json={"summary": "Draft summary waiting for approval."},
+    )
+    assert draft_update_response.status_code == 200, draft_update_response.text
+    assert draft_update_response.json()["approval_status"] == "changes_pending"
+
+    live_snapshot_response = client.get(f"/courses/{course_id}", headers=auth_headers(viewer_token))
+    assert live_snapshot_response.status_code == 200, live_snapshot_response.text
+    assert live_snapshot_response.json()["summary"] == "Approved public summary."

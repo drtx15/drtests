@@ -1,8 +1,0 @@
-Course Editor Power Lab checklist
-
-- Reorder chapters, sections, and blocks.
-- Edit course metadata, XP, certificate, and badge settings.
-- Replace uploaded image/file assets.
-- Confirm HTTP and HTTPS external URLs are accepted.
-- Publish the gated assessment before launch.
-- Verify readiness, launch, learners, analytics, and export panels.

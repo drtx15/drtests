@@ -24,11 +24,12 @@ dist/
 *.sqlite3
 *.db-journal
 *.sqlite-journal
-static/uploads/profile-pictures/
+static/uploads/
 
 # Temporary files and installer caches
 tmp/
 .tmp/
+tmp-*
 pip_cache/
 *.log
 
